@@ -36,6 +36,8 @@ namespace NightRelayLauncherApp {
             string rootOverride = null;
             bool smokeTest = false;
             bool smokeModal = false;
+            bool smokeMenu = false;
+            bool smokeLiveApi = false;
             string smokeTab = null;
             string smokeState = null;
             string smokeOut = null;
@@ -50,6 +52,10 @@ namespace NightRelayLauncherApp {
                     smokeTest = true;
                 } else if (string.Equals(a, "--smoke-modal", StringComparison.OrdinalIgnoreCase)) {
                     smokeModal = true;
+                } else if (string.Equals(a, "--smoke-menu", StringComparison.OrdinalIgnoreCase)) {
+                    smokeMenu = true;
+                } else if (string.Equals(a, "--smoke-live-api", StringComparison.OrdinalIgnoreCase)) {
+                    smokeLiveApi = true;
                 } else if (string.Equals(a, "--smoke-tab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) {
                     smokeTab = args[++i];
                 } else if (string.Equals(a, "--smoke-state", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) {
@@ -61,7 +67,7 @@ namespace NightRelayLauncherApp {
                 }
             }
             try {
-                Application.Run(new LauncherForm(storeMode, rootOverride, gameArgs, smokeTest, smokeModal, smokeTab, smokeState, smokeOut));
+                Application.Run(new LauncherForm(storeMode, rootOverride, gameArgs, smokeTest, smokeModal, smokeMenu, smokeLiveApi, smokeTab, smokeState, smokeOut));
                 return 0;
             } catch (Exception ex) {
                 if (smokeTest) {
@@ -87,7 +93,7 @@ namespace NightRelayLauncherApp {
     }
 
     sealed class LauncherForm : Form {
-        const string LAUNCHER_VERSION = "0.3.498";
+        const string LAUNCHER_VERSION = "0.3.500";
         const string DEFAULT_RELEASE_API = "https://api.github.com/repos/tokumeiesu/NightRelay/releases?per_page=15";
         const string GITHUB_REPO_URL = "https://github.com/tokumeiesu/NightRelay";
 
@@ -107,9 +113,12 @@ namespace NightRelayLauncherApp {
         readonly string _nrLocal;
         readonly string _downloadsDir;
         readonly string _settingsPath;
+        readonly string _logPath;
         readonly List<string> _passThroughArgs;
         readonly bool _smokeTest;
         readonly bool _smokeModal;
+        readonly bool _smokeMenu;
+        readonly bool _smokeLiveApi;
         readonly string _smokeTab;
         readonly string _smokeState;
         readonly string _smokeOut;
@@ -142,10 +151,12 @@ namespace NightRelayLauncherApp {
         ReleaseAssetInfo _remoteLauncher;
         string _selfBaseDir;
 
-        public LauncherForm(string storeMode, string rootOverride, List<string> gameArgs, bool smokeTest, bool smokeModal, string smokeTab, string smokeState, string smokeOut) {
+        public LauncherForm(string storeMode, string rootOverride, List<string> gameArgs, bool smokeTest, bool smokeModal, bool smokeMenu, bool smokeLiveApi, string smokeTab, string smokeState, string smokeOut) {
             _passThroughArgs = gameArgs ?? new List<string>();
             _smokeTest = smokeTest;
             _smokeModal = smokeModal;
+            _smokeMenu = smokeMenu;
+            _smokeLiveApi = smokeLiveApi;
             _smokeTab = smokeTab;
             _smokeState = smokeState;
             _smokeOut = smokeOut;
@@ -165,7 +176,9 @@ namespace NightRelayLauncherApp {
             Directory.CreateDirectory(_nrLocal);
             Directory.CreateDirectory(_downloadsDir);
             _settingsPath = Path.Combine(_nrLocal, "launcher-settings.json");
+            _logPath = Path.Combine(_nrLocal, "launcher.log");
             LoadSettings();
+            WriteLog("Start launcher=" + LAUNCHER_VERSION + " base=" + _selfBaseDir);
 
             _root = ResolveInitialRoot(rootOverride);
             _storeMode = DetectStoreMode(storeMode, _root);
@@ -350,13 +363,15 @@ namespace NightRelayLauncherApp {
                 switch (type) {
                     case "uiReady":
                         SendState();
-                        if (_smokeTest) {
+                        if (_smokeTest && !_smokeLiveApi) {
                             RunSmokeCapture();
                         } else if (_storeMode == "standalone") {
                             CheckRemoteReleasesAsync(false);
+                            if (_smokeTest && _smokeLiveApi) RunSmokeCapture();
                         } else {
                             _updateStatus = "store";
                             SendState();
+                            if (_smokeTest) RunSmokeCapture();
                         }
                         break;
                     case "windowControl":
@@ -392,7 +407,18 @@ namespace NightRelayLauncherApp {
                     case "downloadGame":
                         ApplySettingsPayload(msg);
                         SaveSettings();
-                        StartGameDownloadAsync();
+                        StartGameDownloadAsync(false);
+                        break;
+                    case "createDesktopShortcut":
+                        try {
+                            CreateDesktopShortcutOnly();
+                            PostJson(new Dictionary<string, object> { { "type", "toast" }, { "message", "デスクトップにショートカットを作成しました" } });
+                        } catch (Exception ex) {
+                            PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "ショートカット作成失敗: " + ex.Message } });
+                        }
+                        break;
+                    case "repairGame":
+                        RunRepairCheckAsync();
                         break;
                     case "updateLauncher":
                         StartLauncherSelfUpdateAsync();
@@ -422,13 +448,20 @@ namespace NightRelayLauncherApp {
         }
 
         async void RunSmokeCapture() {
-            await Task.Delay(500);
+            if (_smokeLiveApi) {
+                for (int i = 0; i < 60 && _updateStatus == "checking"; i++) {
+                    await Task.Delay(200);
+                }
+                await Task.Delay(350);
+            } else {
+                await Task.Delay(500);
+            }
             if (!string.IsNullOrEmpty(_smokeState)) {
                 string js = null;
                 if (_smokeState == "not-installed") {
                     js = "window.__nrMockState && window.__nrMockState({ gameExists:false, installedGameVersion:'', updateStatus:'online', remoteGame:{ version:'0.3.495', size:1328192680, name:'NightRelay-Win64-0.3.495.zip', tag:'v0.3.495-dev', isPrerelease:true }, gameUpdateAvailable:false })";
                 } else if (_smokeState == "update") {
-                    js = "window.__nrMockState && window.__nrMockState({ gameExists:true, installedGameVersion:'0.3.495', updateStatus:'online', remoteGame:{ version:'0.3.497', size:1350000000, name:'NightRelay-Win64-0.3.497.zip', tag:'v0.3.497-dev', isPrerelease:true }, gameUpdateAvailable:true, launcherUpdateAvailable:true, remoteLauncher:{ version:'0.3.498', size:950000, name:'NightRelayLauncher-Win64.zip', tag:'launcher-v0.3.498' } })";
+                    js = "window.__nrMockState && window.__nrMockState({ gameExists:true, installedGameVersion:'0.3.495', updateStatus:'online', remoteGame:{ version:'0.3.499', size:1350000000, name:'NightRelay-Win64-0.3.499.zip', tag:'v0.3.499-dev', isPrerelease:true }, gameUpdateAvailable:true, launcherUpdateAvailable:true, remoteLauncher:{ version:'0.3.500', size:990000, name:'NightRelayLauncher-Win64.zip', tag:'launcher-v0.3.500' } })";
                 } else if (_smokeState == "up-to-date") {
                     js = "window.__nrMockState && window.__nrMockState({ gameExists:true, installedGameVersion:'0.3.495', updateStatus:'online', remoteGame:{ version:'0.3.495', size:1328192680, name:'NightRelay-Win64-0.3.495.zip', tag:'v0.3.495-dev', isPrerelease:true }, gameUpdateAvailable:false, launcherUpdateAvailable:false })";
                 }
@@ -436,6 +469,10 @@ namespace NightRelayLauncherApp {
                     try { await _web.CoreWebView2.ExecuteScriptAsync(js); } catch { }
                     await Task.Delay(250);
                 }
+            }
+            if (_smokeMenu) {
+                try { await _web.CoreWebView2.ExecuteScriptAsync("window.__nrOpenMenu && window.__nrOpenMenu(true)"); } catch { }
+                await Task.Delay(250);
             }
             if (_smokeModal) {
                 string tab = (_smokeTab == "world" || _smokeTab == "all" || _smokeTab == "jp") ? _smokeTab : "jp";
@@ -449,8 +486,14 @@ namespace NightRelayLauncherApp {
                         await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, fs);
                     }
                 }
-                Console.WriteLine("SMOKE_OK store=" + _storeMode + " launcher=" + LAUNCHER_VERSION + " game=" + (_installedGameVersion ?? "none"));
+                string summary = "SMOKE_OK store=" + _storeMode + " launcher=" + LAUNCHER_VERSION +
+                    " status=" + _updateStatus + " remoteGame=" + (_remoteGame != null ? _remoteGame.Version : "none") +
+                    " remoteLauncher=" + (_remoteLauncher != null ? _remoteLauncher.Version : "none") +
+                    " err=" + (_updateError ?? "");
+                WriteLog(summary);
+                Console.WriteLine(summary);
             } catch (Exception ex) {
+                WriteLog("SMOKE_ERR " + ex.ToString());
                 Console.Error.WriteLine(ex.ToString());
                 Environment.ExitCode = 1;
             }
@@ -630,9 +673,7 @@ namespace NightRelayLauncherApp {
                 try {
                     string raw = FetchText(_releaseApiUrl, 12000);
                     object obj = _json.DeserializeObject(raw);
-                    ArrayList list = null;
-                    if (obj is ArrayList) list = (ArrayList)obj;
-                    else if (obj is Dictionary<string, object>) { list = new ArrayList(); list.Add(obj); }
+                    ArrayList list = ToArrayList(obj);
                     if (list == null) throw new InvalidOperationException("リリース情報の形式が不正です。");
 
                     foreach (object item in list) {
@@ -644,7 +685,7 @@ namespace NightRelayLauncherApp {
                         bool isPre = rel.ContainsKey("prerelease") && Convert.ToBoolean(rel["prerelease"]);
                         string body = rel.ContainsKey("body") && rel["body"] != null ? Convert.ToString(rel["body"]) : "";
                         string ver = ParseSemver(tag);
-                        var assets = rel.ContainsKey("assets") ? rel["assets"] as ArrayList : null;
+                        var assets = rel.ContainsKey("assets") ? ToArrayList(rel["assets"]) : null;
                         if (assets == null) continue;
 
                         string sumsGameUrl = "";
@@ -694,9 +735,11 @@ namespace NightRelayLauncherApp {
                         }
                     }
                     if (bestGame == null && bestLauncher == null) status = "none";
+                    WriteLog("Releases OK status=" + status + " game=" + (bestGame != null ? bestGame.Version : "none") + " launcher=" + (bestLauncher != null ? bestLauncher.Version : "none"));
                 } catch (Exception ex) {
                     status = "offline";
                     err = ex.Message;
+                    WriteLog("Releases ERR " + ex.GetType().Name + ": " + ex.Message);
                 }
 
                 BeginInvoke((Action)delegate {
@@ -978,7 +1021,25 @@ namespace NightRelayLauncherApp {
             }
         }
 
-        void StartGameDownloadAsync() {
+        static ArrayList ToArrayList(object obj) {
+            if (obj == null) return null;
+            if (obj is ArrayList) return (ArrayList)obj;
+            if (obj is object[]) return new ArrayList((object[])obj);
+            if (obj is Dictionary<string, object>) {
+                var a = new ArrayList();
+                a.Add(obj);
+                return a;
+            }
+            return null;
+        }
+
+        void WriteLog(string msg) {
+            try {
+                File.AppendAllText(_logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + Environment.NewLine, new UTF8Encoding(false));
+            } catch { }
+        }
+
+        void StartGameDownloadAsync(bool forceRepair) {
             if (_storeMode != "standalone") return;
             if (_dlRunning) return;
             if (_remoteGame == null || string.IsNullOrEmpty(_remoteGame.DownloadUrl)) {
@@ -1005,6 +1066,7 @@ namespace NightRelayLauncherApp {
             var info = _remoteGame;
             string targetDir = _installDir;
             string zipPath = Path.Combine(_downloadsDir, info.Name);
+            WriteLog("Game download start forceRepair=" + forceRepair + " url=" + info.DownloadUrl + " target=" + targetDir);
             SendState();
 
             Task.Run(delegate {
@@ -1386,6 +1448,46 @@ namespace NightRelayLauncherApp {
             ConfigureChildEnv(psi.EnvironmentVariables);
             Process.Start(psi);
             WindowState = FormWindowState.Minimized;
+        }
+
+        void RunRepairCheckAsync() {
+            if (_dlRunning) return;
+            if (string.IsNullOrEmpty(_gameExe) || !File.Exists(_gameExe)) {
+                if (_remoteGame != null) StartGameDownloadAsync(true);
+                else PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "ゲーム本体が未導入です。先にダウンロードを実行してください。" } });
+                return;
+            }
+            string gameDir = Path.GetDirectoryName(_gameExe);
+            string[] required = new[] {
+                Path.Combine(gameDir, "NightRelay.exe"),
+                Path.Combine(gameDir, "tools", "open_prefetch.py"),
+                Path.Combine(gameDir, "node", "node.exe"),
+                Path.Combine(gameDir, "python", "python.exe"),
+                Path.Combine(gameDir, "Data", "World", "living-479")
+            };
+            var missing = new List<string>();
+            foreach (string r in required) {
+                bool ok = r.EndsWith("living-479") ? Directory.Exists(r) : File.Exists(r);
+                if (!ok) missing.Add(Path.GetFileName(r));
+            }
+            if (missing.Count == 0) {
+                PostJson(new Dictionary<string, object> { { "type", "toast" }, { "message", "一括修復チェック完了：主要ファイルはすべて正常です" } });
+            } else if (_remoteGame != null) {
+                PostJson(new Dictionary<string, object> { { "type", "toast" }, { "message", "不足ファイル検出 (" + string.Join(", ", missing.ToArray()) + ")：修復ダウンロードを開始します" } });
+                StartGameDownloadAsync(true);
+            } else {
+                PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "不足ファイル検出: " + string.Join(", ", missing.ToArray()) + "（更新確認後に再試行してください）" } });
+            }
+        }
+
+        void CreateDesktopShortcutOnly() {
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) throw new InvalidOperationException("WScript.Shell を利用できません");
+            object shell = Activator.CreateInstance(shellType);
+            string exe = Application.ExecutablePath;
+            string work = Path.GetDirectoryName(exe);
+            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Night Relay.lnk");
+            WriteShortcut(shell, lnk, exe, work);
         }
 
         void CreateShortcutsIfRequested() {

@@ -94,10 +94,27 @@
               <button class="mini-btn" id="btnPausePrefetch">一時停止</button>
             </div>
           </div>
-          <button class="cta-btn" id="btnPrimary">
-            <span class="cta-icon" id="ctaIcon">&#9654;</span>
-            <span id="ctaText">プレイ</span>
-          </button>
+          <div class="cta-row">
+            <button class="cta-btn" id="btnPrimary">
+              <span class="cta-circle" id="ctaIcon">&#9654;</span>
+              <span id="ctaText">ゲーム開始</span>
+            </button>
+            <button class="menu-btn hidden" id="btnMenu" title="メニュー">
+              &#9776;
+              <span class="menu-dot hidden" id="menuDot"></span>
+            </button>
+            <div class="cta-menu hidden" id="ctaMenu">
+              <button class="cta-menu-item" id="menuGameSettings">ゲーム設定</button>
+              <button class="cta-menu-item" id="menuRegions">
+                高精細3D・地域パック管理
+                <span class="inline-dot hidden" id="menuRegionsDot"></span>
+              </button>
+              <button class="cta-menu-item" id="menuPlayCurrent">現行版でプレイ</button>
+              <button class="cta-menu-item" id="menuShortcut">デスクトップ画面にショートカットを作成</button>
+              <button class="cta-menu-item" id="menuCheckUpdates">アップデートチェック</button>
+              <button class="cta-menu-item" id="menuRepair">一括修復</button>
+            </div>
+          </div>
           <div class="locate-row" id="locateRow">
             <span id="locatePrompt">インストール済みですか？ </span><button class="link-btn" id="btnLocateBottom">ゲームの場所を特定</button>
             <button class="link-btn hidden" id="btnPlayCurrent">現行版でプレイ</button>

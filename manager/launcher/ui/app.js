@@ -3,8 +3,8 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    version: "0.3.498",
-    launcherVersion: "0.3.498",
+    version: "0.3.500",
+    launcherVersion: "0.3.500",
     installedGameVersion: "",
     storeMode: "standalone",
     storeManaged: false,
@@ -130,13 +130,23 @@
     const ctaText = $("ctaText");
     const ctaIcon = $("ctaIcon");
     const playCur = $("btnPlayCurrent");
+    const menuBtn = $("btnMenu");
+    const menuDot = $("menuDot");
+    const menuRegionsDot = $("menuRegionsDot");
+    const menuPlayCur = $("menuPlayCurrent");
     const locatePrompt = $("locatePrompt");
     const locateBtn = $("btnLocateBottom");
 
     cta.disabled = false;
     playCur.classList.add("hidden");
+    menuBtn.classList.add("hidden");
+    menuPlayCur.classList.add("hidden");
     locatePrompt.classList.remove("hidden");
     locateBtn.classList.remove("hidden");
+
+    const hasNoticeDot = (!state.storeManaged && (state.gameUpdateAvailable || state.launcherUpdateAvailable)) || installedCount === 0;
+    menuDot.classList.toggle("hidden", !hasNoticeDot);
+    menuRegionsDot.classList.toggle("hidden", installedCount > 0);
 
     if (state.downloadRunning) {
       cta.disabled = true;
@@ -148,21 +158,28 @@
       if (state.remoteGame) {
         ctaIcon.innerHTML = "&#8595;";
         ctaText.textContent = state.partialDownload ? "再開" : "ダウンロード";
+      } else if (state.updateStatus === "checking") {
+        ctaIcon.innerHTML = "&#8987;";
+        ctaText.textContent = "確認中...";
       } else {
-        ctaIcon.innerHTML = "&#128194;";
-        ctaText.textContent = "ゲームの場所を指定";
+        ctaIcon.innerHTML = "&#8595;";
+        ctaText.textContent = "再試行";
       }
       locatePrompt.textContent = state.partialDownload ? `${state.partialDownload} · ` : "インストール済みですか？ ";
     } else if (!state.storeManaged && state.gameExists && state.gameUpdateAvailable && state.remoteGame) {
       ctaIcon.innerHTML = "&#8635;";
       ctaText.textContent = `更新する (v${state.remoteGame.version})`;
+      menuBtn.classList.remove("hidden");
+      menuPlayCur.classList.remove("hidden");
       locatePrompt.classList.add("hidden");
       locateBtn.classList.add("hidden");
       playCur.classList.remove("hidden");
     } else if (state.gameExists) {
       ctaIcon.innerHTML = "&#9654;";
-      ctaText.textContent = "プレイ";
-      locatePrompt.textContent = "インストール済みですか？ ";
+      ctaText.textContent = "ゲーム開始";
+      menuBtn.classList.remove("hidden");
+      locatePrompt.classList.add("hidden");
+      locateBtn.classList.add("hidden");
     } else {
       ctaIcon.innerHTML = "&#128194;";
       ctaText.textContent = "ゲームの場所を指定";
@@ -272,7 +289,7 @@
     } else if (state.gameUpdateAvailable && state.remoteGame) {
       startBtn.textContent = `ゲームを更新 (v${state.remoteGame.version})`;
     } else {
-      startBtn.textContent = "事前ダウンロード開始";
+      startBtn.textContent = "高精細・選択地域をDL";
     }
 
     renderSubChips();
@@ -349,13 +366,35 @@
   document.querySelectorAll("[data-url]").forEach((el) => {
     el.addEventListener("click", () => send({ type: "openUrl", url: el.dataset.url }));
   });
+  function setMenuOpen(open) {
+    $("ctaMenu").classList.toggle("hidden", !open);
+  }
+  $("btnMenu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    setMenuOpen($("ctaMenu").classList.contains("hidden"));
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".cta-row")) setMenuOpen(false);
+  });
+  $("menuGameSettings").addEventListener("click", () => { setMenuOpen(false); openModal(); });
+  $("menuRegions").addEventListener("click", () => { setMenuOpen(false); openModal("jp"); });
+  $("menuPlayCurrent").addEventListener("click", () => { setMenuOpen(false); send({ type: "launchGame" }); });
+  $("menuShortcut").addEventListener("click", () => { setMenuOpen(false); send({ type: "createDesktopShortcut" }); });
+  $("menuCheckUpdates").addEventListener("click", () => {
+    setMenuOpen(false);
+    toast("GitHub リリースと地域パッチを確認しています...");
+    send({ type: "checkUpdates" });
+  });
+  $("menuRepair").addEventListener("click", () => { setMenuOpen(false); send({ type: "repairGame" }); });
+
   $("btnPrimary").addEventListener("click", () => {
     if (state.downloadRunning) return;
     if (!state.storeManaged && !state.gameExists) {
       if (state.remoteGame) {
         send({ type: "downloadGame", ...collectSettings() });
       } else {
-        send({ type: "locateGame" });
+        toast("GitHub リリースを再確認しています...");
+        send({ type: "checkUpdates" });
       }
     } else if (!state.storeManaged && state.gameExists && state.gameUpdateAvailable && state.remoteGame) {
       send({ type: "downloadGame", ...collectSettings() });
@@ -476,6 +515,7 @@
   });
 
   window.__nrOpenTab = (cat) => openModal(cat);
+  window.__nrOpenMenu = (open) => setMenuOpen(!!open);
   window.__nrMockState = (patch) => {
     Object.assign(state, patch);
     renderMain();

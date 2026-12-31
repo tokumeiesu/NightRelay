@@ -8,7 +8,7 @@ bool ANRCharacter::Armed()const{
     return Inventory.equipped==2&&!HandlingDoor()&&!bHoldingLine&&!bSwimming&&!bTransitManaged&&Inventory.health>0&&!IsHidden();
 }
 bool ANRCharacter::CanShoot()const{
-    if(!Armed()||Loading>0||SwapDelay>0||Mags[Gun].cooldown>0||GetCharacterMovement()->MovementMode==MOVE_None)return false;
+    if(!Armed()||IsMelee()||Action.Follow.Active()||Loading>0||SwapDelay>0||Mags[Gun].cooldown>0||GetCharacterMovement()->MovementMode==MOVE_None)return false;
     if(bNPCPreview)return bPolicePreview&&bInRange&&Opponent.IsValid();
     if(!IsPlayerControlled()||MenuActive())return false;
     const auto* GM=GetWorld()->GetAuthGameMode<ANRGameMode>();
@@ -16,41 +16,51 @@ bool ANRCharacter::CanShoot()const{
 }
 void ANRCharacter::Equip(int32 Slot){
     if(Inventory.health<=0||!Inventory.Select(Slot))return;
-    bTrigger=false;Loading=0;SwapDelay=Slot==2?.22f:0;PoseDelay=0;
+    ClearAction(false);Loading=0;SwapDelay=Slot==2?.22f:0;PoseDelay=0;
     Torch->SetVisibility(Inventory.torch&&!bNPCPreview&&!bSwimming);
 }
 void ANRCharacter::SelectGun(int32 Type){
-    if(Type<0||Type>2||Inventory.health<=0||bTransitManaged||MenuActive()||bSwimming)return;
+    if(Type<0||Type>=NRAction::WeaponCount||Inventory.health<=0||bTransitManaged||MenuActive()||bSwimming)return;
     if(Inventory.equipped==2&&Type==Gun)return;
     Gun=Type;Equip(2);
 }
-void ANRCharacter::NextGun(){SelectGun(Inventory.equipped==2?(Gun+1)%3:Gun);}
+void ANRCharacter::NextGun(){SelectGun(Inventory.equipped==2?(Gun+1)%NRAction::WeaponCount:Gun);}
 void ANRCharacter::UseGear(){
     if(bNPCPreview||bTransitManaged||bSwimming||Inventory.health<=0||MenuActive())return;
-    if(Armed()){FireShot();return;}
+    if(Armed()){if(IsMelee())StartAttack();else FireShot();return;}
     Inventory.ToggleTorch();Torch->SetVisibility(Inventory.torch);
 }
 void ANRCharacter::PullTrigger(){
     if(!Armed()||MenuActive()||!IsPlayerControlled())return;
-    bTrigger=true;FireShot();
+    bTrigger=true;
+    if(IsMelee()){StartAttack();return;}
+    if(Gun==NRAction::Shotgun&&Loading>0&&Mags[Gun].ammo>0&&LoadProgress()>.1){
+        Loading=0.;Action.ReloadPhase=0;ActionAudio(3);
+    }
+    if(SwapDelay>0){Action.bPendingPress=true;return;}
+    FireShot();
 }
 void ANRCharacter::ReloadGear(){
-    if(!Armed()||Loading>0||SwapDelay>0||Mags[Gun].ammo>=NRAction::Guns[Gun].capacity||Mags[Gun].reserve<=0)return;
-    Loading=float(NRAction::Guns[Gun].load);GunSound(true);
+    if(!Armed()||IsMelee()||Action.Follow.Active()||Loading>0||SwapDelay>0||Mags[Gun].ammo>=NRAction::Guns[Gun].capacity||Mags[Gun].reserve<=0)return;
+    if(!bNPCPreview&&MenuActive())return;
+    ShellCount=FMath::Min(NRAction::Guns[Gun].capacity-Mags[Gun].ammo,Mags[Gun].reserve);Inserted=0;
+    Loading=float(NRAction::Guns[Gun].load);Action.ReloadPhase=0;Action.bPendingPress=false;
+    Action.Hold=0.;ActionAudio(2);
 }
 float ANRCharacter::SpreadPixels()const{
-    return (Gun==2?14.f:3.7f)+(bAiming?0.f:5.5f)+Recoil*3.8f+FMath::Min(8.f,float(GetVelocity().Size2D()*.014));
+    if(IsMelee())return 0;
+    return (Gun==2?14.f:Gun==3?2.1f:3.7f)+(bAiming?0.f:5.5f)+Recoil*3.8f+FMath::Min(8.f,float(GetVelocity().Size2D()*.014));
 }
 void ANRCharacter::GunSound(bool Reload){
     // Short, original per-shot PCM. A mechanical clack, transient, low report
     // and damped early reflections, with no dependency on editor audio assets.
     constexpr int Rate=24000;
-    const double Life=Reload?.58:Gun==2?.53:Gun==1?.31:.39;
+    const double Life=Reload?.58:Gun==3?.91:Gun==2?.53:Gun==1?.31:.39;
     auto* Sound=NewObject<USoundWaveProcedural>();
     Sound->NumChannels=1;Sound->SetSampleRate(Rate);Sound->Duration=float(Life);
     TArray<int16> PCM;PCM.SetNumUninitialized(int32(Life*Rate));
     double Bass=0.,Mid=0.;
-    const double Freq=Gun==0?154.:Gun==1?119.:83.;
+    const double Freq=Gun==3?61.:Gun==0?154.:Gun==1?119.:83.;
     FRandomStream Noise(FMath::Rand());
     for(int I=0;I<PCM.Num();++I){
         const double T=double(I)/Rate;
@@ -94,24 +104,23 @@ void ANRCharacter::ShotFX(const FVector& Start,const FVector& End,const FVector&
     Part.Tangents.SetNum(Part.Rest.Num());Part.Upload(Effects);
     Effects->SetAbsolute(true,true,true);Effects->SetWorldTransform(GetActorTransform());Effects->SetVisibility(true);
 }
-void ANRCharacter::FireShot(){
-    if(!CanShoot())return;
-    auto& Mag=Mags[Gun];const auto& Spec=NRAction::Guns[Gun];
-    if(Mag.ammo<=0){ReloadGear();return;}
-    FCollisionQueryParams Q(SCENE_QUERY_STAT(NRShoulderShot),true,this);
-    // Trace geometry normally, but replace broad movement capsules with
-    // the posed body volumes. This also works when the head breaks the
-    // surface while the upright capsule is resting on a shallow bed.
+// The reticle, optical range display and muzzle sample identical body volumes.
+struct ANRCharacter::FShotQuery {
+    UWorld* World;
+    FCollisionQueryParams Q;
     TArray<ANRCharacter*,TInlineAllocator<16>> People;
-    for(TActorIterator<ANRCharacter> It(GetWorld());It;++It){
-        auto* Other=*It;if(Other==this)continue;
-        Q.AddIgnoredActor(Other);
-        if(Other->Inventory.health>0&&!Other->bTransitManaged&&!Other->IsHidden()&&
-            FVector::DistSquared(GetActorLocation(),Other->GetActorLocation())<FMath::Square(Spec.reach+650.))People.Add(Other);
+    FShotQuery(ANRCharacter* User,double Reach):World(User->GetWorld()),Q(SCENE_QUERY_STAT(NRShoulderShot),true,User){
+        for(TActorIterator<ANRCharacter> It(World);It;++It){
+            auto* Other=*It;if(Other==User)continue;
+            Q.AddIgnoredActor(Other);
+            if(Other->Inventory.health>0&&!Other->bTransitManaged&&!Other->IsHidden()&&
+                FVector::DistSquared(User->GetActorLocation(),Other->GetActorLocation())<FMath::Square(Reach+650.))People.Add(Other);
+        }
+    
     }
-    auto Trace=[&](const FVector& From,const FVector& To,FHitResult& Hit,double& Factor){
-        bool Found=GetWorld()->LineTraceSingleByChannel(Hit,From,To,ECC_Visibility,Q);
-        Found=NRImpact::Trace(GetWorld(),From,To,Hit)||Found;
+    bool Trace(const FVector& From,const FVector& To,FHitResult& Hit,double& Factor){
+        bool Found=World->LineTraceSingleByChannel(Hit,From,To,ECC_Visibility,Q);
+        Found=NRImpact::Trace(World,From,To,Hit)||Found;
         double Best=Found?Hit.Time:1.;
         const auto Delta=To-From;
         if(Delta.IsNearlyZero())return Found;
@@ -155,8 +164,16 @@ void ANRCharacter::FireShot(){
             }
         }
         return Found;
-    };
-    const FVector Chest=GetActorLocation()+FVector(0,0,39);
+    }
+};
+void ANRCharacter::FireShot(){
+    if(!CanShoot())return;
+    auto& Mag=Mags[Gun];const auto& Spec=NRAction::Guns[Gun];
+    if(Mag.ammo<=0){if(Mag.reserve>0)ReloadGear();else if(Action.Empty<=0.){ActionAudio(3);Action.Empty=.48;}return;}
+    FShotQuery Ray(this,Spec.reach);
+    auto Trace=[&](FVector From,FVector To,FHitResult& Hit,double& Factor){return Ray.Trace(From,To,Hit,Factor);};
+    const FVector Chest=GetActorLocation()+GetActorQuat().RotateVector({0.,Action.Cover.Sign*Action.Cover.Lean*25.,
+        39.-Action.Cover.Stance*(Action.Cover.Low?48.:15.)*(1.-Action.Cover.Lean)});
     FVector Goal=TargetPoint;
     if(!bNPCPreview){
         FVector View;FRotator Look;CastChecked<APlayerController>(Controller)->GetPlayerViewPoint(View,Look);
@@ -168,7 +185,7 @@ void ANRCharacter::FireShot(){
         SetActorRotation(FRotator(0,Look.Yaw,0));
     }
     if((Goal-Chest).IsNearlyZero())return;
-    --Mag.ammo;Mag.cooldown=Spec.interval;Raise=1;PoseDelay=0;UpdateHuman(0);
+    --Mag.ammo;Mag.cooldown=Spec.interval;Raise=1;PoseDelay=0;Action.SinceShot=0.;Action.Bolt=0.;UpdateHuman(0);
     const auto& Socket=Rig->Pose[FNRHumanRig::Receiver];
     const FVector Start=GetActorTransform().TransformPosition(Socket.TransformPosition({FNRHumanRig::Barrel(Gun),0,7.42}));
     FHitResult Occlusion;
@@ -176,7 +193,8 @@ void ANRCharacter::FireShot(){
     const double Range=FVector::Dist(Start,Goal);
     const FVector Aim=FVector::DotProduct(Goal-Start,Goal-Chest)<=0.?(Goal-Chest).GetSafeNormal():(Goal-Start).GetSafeNormal();
     const double Cone=bNPCPreview?.016+FMath::Min(.023,Range*.000005):
-        Spec.cone*(bAiming?.58:1.35)+.0023*Recoil+FMath::Min(.011,GetVelocity().Size2D()*.000019);
+        Action.Optic>.80?Spec.cone*(1.-Action.Stability*.80)+GetVelocity().Size2D()*.000006:
+        Spec.cone*(bAiming?.58:1.35)+.0023*Recoil+FMath::Min(.011,GetVelocity().Size2D()*.000019)+(Gun==3&&!bAiming?.033:0.);
     if(!bNPCPreview){
         if(AlertTime<=0)ReportIncident(.52);
         AlertTime=11.f;
@@ -191,20 +209,30 @@ void ANRCharacter::FireShot(){
         if(Contact){
             End=Hit.ImpactPoint;
             auto* Victim=Cast<ANRCharacter>(Hit.GetActor());
-            if(Victim&&Victim!=this&&Victim->Gear().health>0&&!Victim->IsTransitManaged()&&(!bNPCPreview||Victim==Opponent.Get())){
-                const double Attenuation=1.-.48*FMath::Clamp((FVector::Dist(Start,End)/Spec.reach-.26)/.74,0.,1.);
-                const float Amount=float((bNPCPreview?9.5:Spec.damage)*Attenuation*Multiplier);
-                if(UGameplayStatics::ApplyPointDamage(Victim,Amount,Dir,Hit,Controller,this,UDamageType::StaticClass())>0&&!bNPCPreview)Confirm=.19f;
-            }else if(!Victim){
-                const float Power=float((bNPCPreview?9.5:Spec.damage)*FMath::Clamp(1.-.45*FVector::Dist(Start,End)/Spec.reach,.45,1.));
-                NRImpact::Apply(GetWorld(),Hit,Dir,Power);
-            }
+            const double Distance=FVector::Dist(Start,End);
+            const double Attenuation=1.-.48*FMath::Clamp((Distance/Spec.reach-.26)/.74,0.,1.);
+            const float Power=float((bNPCPreview?9.5:Spec.damage)*Attenuation);
+            if(!bNPCPreview&&Gun==NRAction::Marksman&&Action.Optic>.8&&!Blocked&&Victim&&
+                Victim->bPolicePreview&&Distance>1200.&&Victim->Inventory.health>0){
+                auto& Fly=Action.Follow;Fly=NRCombat::FFollow{};
+                Fly.Clock=0.;Fly.A=Start;Fly.B=End;Fly.Normal=Hit.ImpactNormal;Fly.Victim=Victim;
+                Fly.Offset=End-Victim->GetActorLocation();Fly.Hit=Hit;Fly.Power=Power;Fly.Factor=Multiplier;
+                Fly.Flight=FMath::Clamp(.82+Distance/13400.,.97,1.42);
+                Action.Optic=0.;Action.LensReturn=0.;bTrigger=false;Action.Hold=0.;
+            }else ResolveContact(Victim,Hit,Dir,Power,Multiplier);
         }
-        if(!I)ShotFX(Blocked?Chest:Start,End,Dir,Contact);
+        if(!I)ShotFX(Blocked?Chest:Start,Action.Follow.Camera()?Start+Dir*25.:End,Dir,Contact&&!Action.Follow.Camera());
         if(Blocked)break;
     }
+    if(!bNPCPreview||FVector::DistSquared(GetActorLocation(),TargetPoint)<FMath::Square(3100.)){
+        const auto Basis=GetActorTransform().TransformRotation(Socket.GetRotation());
+        const auto Port=GetActorTransform().TransformPosition(Socket.TransformPosition({Gun==0?4.:7.,2.8,8.4}));
+        const auto V=Basis.RotateVector({FMath::FRandRange(-105.f,48.f),FMath::FRandRange(175.f,286.f),FMath::FRandRange(116.f,207.f)});
+        if(Action.Cases.Num()>=18)Action.Cases.RemoveAt(0);
+        Action.Cases.Add(NRCombat::FBrass{Port,V,Basis.Rotator(),1.42,false});
+    }
     GunSound(false);Recoil=FMath::Min(3.9f,Recoil+float(Spec.kick));
-    if(!bNPCPreview){
+    if(!bNPCPreview&&!Action.Follow.Camera()){
         AddControllerPitchInput(-float(Spec.kick)*(bAiming?.33f:.58f));
         AddControllerYawInput(FMath::FRandRange(-.22f,.22f)*float(Spec.kick));
     }
@@ -220,12 +248,32 @@ bool ANRCharacter::FleeDirection(FVector& Dir)const{
 }
 void ANRCharacter::Engage(ANRCharacter* Other,bool Visible){
     const bool Active=Visible&&bPolicePreview&&Other&&Other->IsThreat()&&Other->Gear().health>0
-        &&!Other->IsTransitManaged()&&!Other->IsHidden()&&FVector::DistSquared(GetActorLocation(),Other->GetActorLocation())>235.*235.;
+        &&!Other->IsTransitManaged()&&!Other->IsHidden();
     if(Active&&!bInRange){Response=FMath::FRandRange(.72f,1.4f);BurstCount=0;}
     bInRange=Active;Opponent=Active?Other:nullptr;
 }
 float ANRCharacter::TakeDamage(float Amount,FDamageEvent const& Event,AController* By,AActor* Causer){
     if(bTransitManaged||Inventory.health<=0||IsHidden())return 0;
+    if(Causer&&Causer!=this){
+        const auto Vector=(Causer->GetActorLocation()-GetActorLocation()).GetSafeNormal2D();
+        Action.Incoming=Vector.Rotation().Yaw;
+        Action.YawDamage=FMath::DegreesToRadians(FRotator::NormalizeAxis(Action.Incoming-GetActorRotation().Yaw));
+        Action.Warn=1.21;Action.Flinch=1.;
+        auto* Attacker=Cast<ANRCharacter>(Causer);
+        if(IsMelee()&&Attacker&&Attacker->IsMelee()&&Action.Slash.Guard>.48&&
+           FVector::DotProduct(GetActorForwardVector(),Vector)>.33&&Stamina>=8.f){
+            const bool Perfect=Action.Hold<.31;
+            Stamina-=Perfect?8.f:16.f;Stamina=FMath::Max(Stamina,0.f);
+            Action.GuardFlash=.36;Action.Counter=Perfect?.64:.25;Action.Flinch=.29;
+            ActionAudio(5);
+            if(Perfect){
+                Attacker->Response=.85f;Attacker->Stagger=1.f;
+                Attacker->Action.Slash.Pause=.16;Attacker->Action.Flinch=1.;
+                return 0.f;
+            }
+            Amount*=.19f;
+        }
+    }
     const float Applied=Super::TakeDamage(Amount,Event,By,Causer);
     if(!Inventory.Damage(Applied))return 0;
     if(bNPCPreview&&By&&By->IsPlayerController()){
@@ -236,7 +284,7 @@ float ANRCharacter::TakeDamage(float Amount,FDamageEvent const& Event,AControlle
     }
     Hurt=.46f;Stagger=1;PoseDelay=0;
     if(Inventory.health<=0){
-        bAiming=false;bTrigger=false;Loading=0;DownTime=0;Torch->SetVisibility(false);
+        ClearAction(false);bAiming=false;bTrigger=false;Loading=0;DownTime=0;Torch->SetVisibility(false);
         GetCharacterMovement()->StopMovementImmediately();GetCharacterMovement()->DisableMovement();
         if(bNPCPreview){SetActorEnableCollision(false);SetLifeSpan(8.f);}
     }
@@ -250,8 +298,9 @@ void ANRCharacter::TickCombat(float D){
     if(FlashTime>0){
         Dec(FlashTime);if(!FlashTime){Flash->SetVisibility(false);Effects->SetVisibility(false);}
     }
+    UpdateAction(D);
     if(Inventory.health<=0){
-        DownTime+=D;Fall=FMath::SmoothStep(0.f,.68f,DownTime);
+        DownTime+=D;Fall=FMath::SmoothStep(.22f,.91f,DownTime);
         if(!bNPCPreview&&DownTime>=4.5f&&IsPlayerControlled()){
             if(bHasSafeGround&&FVector::DistSquared(GetActorLocation(),SafeGround)<30000.*30000.)
                 TeleportTo(SafeGround+FVector(0,0,8),GetActorRotation());
@@ -270,9 +319,22 @@ void ANRCharacter::TickCombat(float D){
     if(!Armed()){Loading=0;bTrigger=false;}
     if(Loading>0){
         Dec(Loading);
-        if(Loading<=0){
-            auto& Mag=Mags[Gun];const int32 Count=FMath::Min(NRAction::Guns[Gun].capacity-Mag.ammo,Mag.reserve);
-            Mag.ammo+=Count;Mag.reserve-=Count;
+        auto& Mag=Mags[Gun];
+        const double Frame=Loading>0.?60.*LoadProgress():60.;
+        if(Gun==NRAction::Shotgun){
+            const int32 Target=FMath::Min(ShellCount,FMath::FloorToInt(FMath::Max(0.,Frame-5.)/7.));
+            if(Target>Inserted){
+                const int32 N=FMath::Min(Target-Inserted,Mag.reserve);
+                Inserted+=N;Mag.ammo+=N;Mag.reserve-=N;ActionAudio(3);
+            }
+        }else{
+            if(Frame>=16.&&Action.ReloadPhase<1){ActionAudio(2);Action.ReloadPhase=1;}
+            if(Frame>=35.&&Action.ReloadPhase<2){ActionAudio(3);Action.ReloadPhase=2;}
+            if(Frame>=48.&&Action.ReloadPhase<3){ActionAudio(4);Action.ReloadPhase=3;}
+            if(Loading<=0){
+                const int32 Count=FMath::Min(NRAction::Guns[Gun].capacity-Mag.ammo,Mag.reserve);
+                Mag.ammo+=Count;Mag.reserve-=Count;
+            }
         }
     }
     if(bNPCPreview){
@@ -280,20 +342,40 @@ void ANRCharacter::TickCombat(float D){
         bAiming=bInRange&&Enemy&&Enemy->Gear().health>0&&Enemy->IsThreat()&&Armed();
         if(bAiming){
             TargetPoint=Enemy->GetActorLocation()+FVector(0,0,Enemy->InWater()?Enemy->WaterOffset:14.);
+            if(Enemy->Rig&&Enemy->InCover())TargetPoint=Enemy->GetActorTransform().TransformPosition(
+                Enemy->Rig->Pose[FNRHumanRig::Spine].TransformPosition({0.,0.,38.}));
+            const double Dist=FVector::Dist2D(TargetPoint,GetActorLocation());
+            if(!Action.Slash.Active()){
+                const int32 Choice=Dist<(IsMelee()?289.:167.)?int32(NRAction::Baton):PersonSeed%3==0?int32(NRAction::Carbine):int32(NRAction::Pistol);
+                if(Gun!=Choice){Gun=Choice;Equip(2);Response=FMath::Max(Response,.24f);}
+            }
             const auto Heading=(TargetPoint-GetActorLocation()).Rotation().Yaw;
-            SetActorRotation(FRotator(0,Heading,0));
-            if(Response<=0&&BurstGap<=0&&CanShoot()){
+            if(!Action.Slash.Active())SetActorRotation(FRotator(0,Heading,0));
+            if(IsMelee()){
+                bAiming=false;
+                if(Dist<166.&&Response<=0&&BurstGap<=0&&!Action.Slash.Active()&&SwapDelay<=0){
+                    StartAttack();BurstGap=FMath::FRandRange(1.37f,1.91f);
+                }
+            }else if(Response<=0&&BurstGap<=0&&CanShoot()){
                 FireShot();
                 if(++BurstCount>=3){BurstGap=FMath::FRandRange(1.15f,2.3f);BurstCount=0;}
                 else BurstGap=FMath::FRandRange(.27f,.48f);
             }
         }
+    }else if(Action.bPendingPress&&SwapDelay<=0&&Armed()&&!MenuActive()){
+        Action.bPendingPress=false;if(IsMelee())StartAttack();else FireShot();
     }else if(bTrigger&&NRAction::Guns[Gun].automatic)FireShot();
-    const bool Focus=Armed()&&(bAiming||Recoil>.06f||bTrigger);
+    const bool Focus=Armed()&&!IsMelee()&&(bAiming||Recoil>.06f||bTrigger||Action.SinceShot<.33||Action.Follow.Active());
     const bool FaceView=InFirstPerson()&&!bSwimming&&!bHoldingLine;
     Raise=FMath::FInterpTo(Raise,Focus?1.f:0.f,D,Focus?18.f:5.f);
-    GetCharacterMovement()->bOrientRotationToMovement=!Focus&&!FaceView;
-    if((Focus||FaceView)&&IsPlayerControlled())SetActorRotation(FRotator(0,GetControlRotation().Yaw,0));
+    if(Action.Slash.Active()||InCover()){
+        GetCharacterMovement()->bOrientRotationToMovement=false;
+        if(InCover())SetActorRotation(FRotator(0,bAiming?GetControlRotation().Yaw:(-Action.Cover.Normal).Rotation().Yaw,0));
+        return;
+    }
+    const bool Guard=IsMelee()&&bAiming;
+    GetCharacterMovement()->bOrientRotationToMovement=!Focus&&!FaceView&&!Guard;
+    if((Focus||FaceView||Guard)&&IsPlayerControlled())SetActorRotation(FRotator(0,GetControlRotation().Yaw,0));
 }
 
 // One ammunition pickup per downed responder. No changes to mapped shops.
@@ -301,12 +383,12 @@ bool ANRCharacter::RecoverMagazine(ANRCharacter* Player){
     if(!bPolicePreview||bRecovered||DownTime<.7f||Inventory.health>0||!Player||
        Player->Inventory.health<=0||Player->IsTransitManaged()||Player->InWater()||
        FVector::DistSquared(GetActorLocation(),Player->GetActorLocation())>173.*173.)return false;
-    const int32 K=Player->Gun;
+    const int32 K=NRAction::Blade(Player->Gun)?int32(NRAction::Carbine):Player->Gun;
     auto& Clip=Player->Mags[K];const int32 Before=Clip.reserve;
     Clip.reserve=FMath::Max(Before,FMath::Min(NRAction::Guns[K].stock*2,Before+NRAction::Guns[K].capacity));
     if(Clip.reserve==Before)return false;
     bRecovered=true;
     if(auto* PC=Cast<APlayerController>(Player->Controller))
-        PC->ClientMessage(FString::Printf(TEXT("%s  +%d"),Player->GunName(),Clip.reserve-Before));
+        PC->ClientMessage(FString::Printf(TEXT("%s  +%d"),NRCombat::Name(K),Clip.reserve-Before));
     return true;
 }

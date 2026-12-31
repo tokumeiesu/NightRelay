@@ -14,19 +14,17 @@ struct Layout {
     bool radarHit(double x,double y) const {
         return x/s>=left && x/s<=left+radarWidth && y/s>=top() && y/s<=top()+radarHeight;
     }
-    static constexpr double Tray=305.,Gutter=267.;
-    int equipmentHit(double mx,double my)const{
+    static constexpr double Tray=329.,Gutter=21.;
+    int equipmentHit(double mx,double my,bool inventory=false)const{
+        if(!inventory)return gearHit(mx,my);
         const double x=mx/s-w*.5,y=my/s-h*.5;
-        if(x>=Gutter&&x<Gutter+Tray){
-            if(y>=-145.&&y<-93.)return 6;
-            if(y>=-88.&&y<-36.)return 7;
-            if(y>=179.&&y<222.)return x<Gutter+Tray*.5?11:12;
+        if(x>=-Gutter-Tray&&x<-Gutter&&y>=-152.&&y<190.){
+            const int k=int((y+152.)/57.);
+            if(k<6&&y+152.-k*57.<49.)return k;
         }
-        if(x<=-Gutter&&x>-Gutter-Tray&&y>=-145.&&y<44.){
-            const int index=int((y+145.)/63.);
-            if(index<3&&y+145.-index*63.<58.)return 8+index;
-        }
-        return gearHit(mx,my);
+        if(x>=Gutter&&x<Gutter+Tray&&y>=144.&&y<192.)
+            return x<Gutter+Tray*.5?6:7;
+        return -1;
     }
     // Clockwise from the top. The center and outer ring are deliberately inert.
     int gearHit(double x,double y) const {

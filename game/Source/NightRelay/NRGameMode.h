@@ -761,6 +761,7 @@ public: virtual void DrawHUD() override;
     void GameMenu();
     void OpenRecord(bool HomePin=false);
     void SessionKey(FKey Key,bool Repeated=false);
+    void ToggleInventory();
     bool IsEquipmentOpen() const {return bEquipmentOpen;}
     bool LoadoutKey(FKey Key,bool Repeat);
     bool PlaceKey(FKey Key,bool Repeat);
@@ -839,7 +840,8 @@ private:
     double MiniSpan=0,StatusUntil=0;
     FString PreviousStatus;
     bool bGearPrevCursor=false;
-    int32 LoadoutFocus=5,BagSheet=0;
+    bool bInventoryPanel=false;
+    int32 LoadoutFocus=0,BagSheet=0;
     double GearNoticeUntil=0.;
     FString GearNotice;
     FVector2D LoadoutPointer=FVector2D(-1.,-1.);

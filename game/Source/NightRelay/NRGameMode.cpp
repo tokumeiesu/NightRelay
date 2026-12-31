@@ -37,6 +37,7 @@ using NRGameModeInternal::WorldDir;
 #include "Misc/Compression.h"
 #include "NRWaterStream.h"
 #include "NRDashCanvas.h"
+#include "NRWeaponGlyph.h"
 #include "NRSessionStore.h"
 #include "NRNetworkClient.h"
 #include "NRCraftSite.h"
@@ -3062,6 +3063,7 @@ if(TileWidth==1&&SameParent&&LastWarpAccepted>0.&&!bWarpSourceLogged&&!bWarpComp
                 StreamTerrain(FVector2D(Clamped.X,Clamped.Y),false,!bUploadFrame);}}}}if(!bTimeFrozen)Hour=FMath::Fmod(Hour+D/60.f,24.f);TickCityLighting();}
 #include "NRSessionMenu.inl"
 #include "NRSessionView.inl"
+#include "NRCombatHUD.inl"
 void ANRHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -3099,8 +3101,12 @@ void ANRHUD::DrawHUD()
         if(P->GetVelocity().SizeSquared2D()<FMath::Square(220.)&&!bEquipmentOpen)return;
         bScenicView=false;
     }
-    if(Menu.ShowRadar)DrawMiniMap();
-    if(!bEquipmentOpen)DrawWorldLife(GM,P);
+    const bool CombatView=C&&C->IsArmed()&&!bEquipmentOpen;
+    if(CombatView&&(C->ActionState().Optic>.52||C->ActionState().Cinematic())){
+        NRCombatDisplay::Main(D,*C,44);return;
+    }
+    if(Menu.ShowRadar&&!bEquipmentOpen)DrawMiniMap();
+    if(!bEquipmentOpen&&!(CombatView&&(C->IsShoulderView()||C->ActionState().Slash.Active())))DrawWorldLife(GM,P);
     if(GM&&C&&!bEquipmentOpen){
         FNRShopScreen Shop;
         if(GM->ReadCheckout(Shop)){
@@ -3166,9 +3172,7 @@ void ANRHUD::DrawHUD()
     // Only show resources that are backed by the current character state.
     if(Driver){
         const auto& Gear=Driver->Gear();
-        const auto& Combat=Driver->CombatState();
-        const bool bShowReload=C&&Gear.equipped==2&&!C->InWater()&&C->ReloadTime()>0;
-        const float DockH=bShowReload?74.f:(C?56.f:36.f);
+        const float DockH=C?56.f:36.f;
         D.card(20,16,158,DockH,9.f,Obsidian,Border,true);
         auto bar=[&](float y,float f,Tone color,Tone colorEnd,int type){
             const float fillW=112.f*FMath::Clamp(f,0.f,1.f);
@@ -3187,7 +3191,6 @@ void ANRHUD::DrawHUD()
         bar(34,float(Gear.health*.01),Gear.health<30.?Danger:Safe,Gear.health<30.?Gold:Aqua,0);
         if(C)bar(54,C->GetStamina()*.01f,Aqua,Lilac,1);
         if(C&&C->InWater())D.pill(TEXT("水泳"),188,34,19.f,Tone(Aqua.R,Aqua.G,Aqua.B,.22f),Aqua,0.f,9.f,true);
-        if(bShowReload)bar(74,1.f-FMath::Clamp(C->ReloadTime()/2.15f,0.f,1.f),Lilac,Aqua,2);
         int wanted=FMath::Clamp(Driver->Heat().Stars(),0,5);
         float row=54;
         if(wanted||pursuing){
@@ -3207,13 +3210,7 @@ void ANRHUD::DrawHUD()
                 row+=28;
             }
         }
-        if(C&&Gear.equipped==2&&!C->InWater()&&!bEquipmentOpen&&Gear.health>0){
-            D.card(W-160,row-16,140,48,9.f,Obsidian,Tone(Lilac.R,Lilac.G,Lilac.B,.42f),true);
-            D.icon(0,W-140,row+2,.64f,Lilac);
-            D.label(FString::Printf(TEXT("%02d"),Combat.ammo),W-72,row+1,24,Combat.ammo?White:Rose,1.f,0.f,true,true);
-            D.label(FString::Printf(TEXT("/ %02d"),Combat.reserve),W-30,row+2,13,Muted,1.f,0.f,false,true);
-            D.label(C->ReloadTime()>0?TEXT("装填中"):Combat.ammo==0?(Combat.reserve?TEXT("T  再装填"):TEXT("弾切れ")):C->GunName(),W-30,row+21,11,Combat.ammo==0?Gold:Muted,1.f,0.f,false,true);
-        }
+        if(C&&!bEquipmentOpen)NRCombatDisplay::Main(D,*C,row);
         if(C&&C->HurtTime()>0){
             const float A=FMath::Clamp(C->HurtTime()*.48f,0.f,.55f);
             const Tone Edge(Danger.R,Danger.G,Danger.B,A);
@@ -3224,20 +3221,8 @@ void ANRHUD::DrawHUD()
             D.hgrad(W-84.f,0,84.f,H,Zero,Edge);
         }
         if(C&&Gear.health<=0)D.label(TEXT("回復中"),W*.5f,H*.44f,23,White,.5f);
-        if(C&&Gear.health>0&&!C->InWater()&&!C->IsTransitManaged()&&Gear.equipped==2&&!bEquipmentOpen){
-            const float x=W*.5f,y=H*.5f,r=C->SpreadPixels();
-            for(int side:{-1,1}){
-                for(float thick:{3.f,1.35f}){
-                    const Tone tint=thick>2?Black:White;
-                    D.line(x+r*side,y,x+(r+6)*side,y,tint,thick);
-                    D.line(x,y+r*side,x,y+(r+6)*side,tint,thick);
-                }
-                if(C->HitTime()>0)for(int a:{-1,1})D.line(x+5*side,y+5*a,x+11*side,y+11*a,Rose,2.1f);
-            }
-            D.disk(x,y,1.45f,C->HitTime()>0?Rose:White);
-        }
     }
-    if(C&&!bEquipmentOpen&&(C->HasLineTarget()||C->Swinging())){
+    if(C&&!bEquipmentOpen&&!CombatView&&(C->HasLineTarget()||C->Swinging())){
         FVector2D Point;
         if(PC->ProjectWorldLocationToScreen(C->LinePoint(),Point,true)){
             const float sx=float(Point.X)*W/Canvas->SizeX,sy=float(Point.Y)*H/Canvas->SizeY;
@@ -4628,7 +4613,7 @@ void ANRHUD::MapClick(){
     auto* PC=GetOwningPlayerController();if(!PC)return;float MX=0,MY=0;int32 W=0,H=0;PC->GetViewportSize(W,H);if(!PC->GetMousePosition(MX,MY)||W<=0||H<=0)return;
     if(!bMapOpen){
         const NRDash::Layout layout(W,H);
-        if(bEquipmentOpen)ChooseSector(layout.equipmentHit(MX,MY));
+        if(bEquipmentOpen)ChooseSector(layout.equipmentHit(MX,MY,bInventoryPanel));
         else if(layout.radarHit(MX,MY))ToggleMap();
         return;
     }
@@ -4641,7 +4626,7 @@ void ANRHUD::PointerInput(){
     if(!bMapOpen){
         const NRDash::Layout layout(W,H);
         if(Down&&!bTouchDown){
-            if(bEquipmentOpen)ChooseSector(layout.equipmentHit(X,Y));
+            if(bEquipmentOpen)ChooseSector(layout.equipmentHit(X,Y,bInventoryPanel));
             else if(layout.radarHit(X,Y)){ToggleMap();bDragged=true;TouchStart=P;}
         }
         bTouchDown=Down;return;
@@ -5038,7 +5023,7 @@ void ANRHUD::DrawMiniMap()
 void ANRHUD::ToggleEquipment()
 {
     if(bMapOpen||(!bEquipmentOpen&&!Cast<ANRCharacter>(GetOwningPawn())))return;
-    bEquipmentOpen=!bEquipmentOpen;
+    bEquipmentOpen=!bEquipmentOpen;bInventoryPanel=false;
     if(auto* PC=GetOwningPlayerController()){
         PC->SetIgnoreMoveInput(bEquipmentOpen);
         PC->SetIgnoreLookInput(bEquipmentOpen);
@@ -5046,8 +5031,7 @@ void ANRHUD::ToggleEquipment()
             if(auto* Controller=Cast<ANRVehicleController>(PC))Controller->PrepareForPanel();
             bGearPrevCursor=PC->bShowMouseCursor;GearNoticeUntil=0.;BagSheet=0;
             if(auto* Wearer=Cast<ANRCharacter>(GetOwningPawn())){
-                const int32 Equipped=Wearer->Gear().equipped;
-                LoadoutFocus=Equipped==2?0:Equipped==1?1:5;
+                LoadoutFocus=Wearer->ActiveGun();
             }
             float CX=0,CY=0;PC->GetMousePosition(CX,CY);LoadoutPointer={CX,CY};
         }

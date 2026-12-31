@@ -34,9 +34,15 @@
 #include "Components/PointLightComponent.h"
 #include "Sound/SoundWaveProcedural.h"
 #include "EngineUtils.h"
+#include "NRHardware.h"
+#include "NRActionTracks.h"
+#include "NRWeaponKit.inl"
+#include "NRCombatMotion.inl"
 #include "NRHumanRig.inl"
 #include "NRLineTravel.inl"
 #include "NRFirearms.inl"
+#include "NRCombatAction.inl"
+#include "NRCombatEffects.inl"
 #include "NRSwimmer.inl"
 
 ANRCharacter::ANRCharacter(){
@@ -63,7 +69,12 @@ ANRCharacter::ANRCharacter(){
         return M;
     };
     Figure=Surface(TEXT("CharacterSurface"));Effects=Surface(TEXT("MuzzleTrace"));Wake=Surface(TEXT("SurfaceFoam"));
-    HeldObject=Surface(TEXT("CarriedEquipment"));HeldObject->SetVisibility(false);
+    HeldObject=Surface(TEXT("CarriedEquipment"));
+    SlidePart=Surface(TEXT("ActionMechanism"));SlidePart->SetupAttachment(HeldObject);
+    MagazinePart=Surface(TEXT("Feed"));MagazinePart->SetupAttachment(HeldObject);
+    HeldObject->SetVisibility(false,true);
+    ActionFX=Surface(TEXT("ActionDebris"));HotFX=Surface(TEXT("ActionTrails"));
+    for(auto* FX:{ActionFX.Get(),HotFX.Get()}){FX->SetCastShadow(false);FX->SetVisibility(false);FX->SetAbsolute(true,true,true);}
     Cable=Surface(TEXT("TraversalLine"));Cable->SetCastShadow(false);
     Effects->SetCastShadow(false);Wake->SetCastShadow(false);
     Flash=CreateDefaultSubobject<UPointLightComponent>(TEXT("ShotLight"));Flash->SetupAttachment(RootComponent);
@@ -77,7 +88,11 @@ void ANRCharacter::BeginPlay(){
     Figure->SetCastShadow(true);
     auto* Cloth=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/NightRelayGenerated/M_NRPortrait.M_NRPortrait"));
     if(!Cloth)Cloth=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/NightRelayGenerated/M_Surface.M_Surface"));
-    if(Cloth)Apparel=HeldObject->CreateDynamicMaterialInstance(0,Cloth);
+    auto* Finish=NRHardware::Finish();
+    if(Finish)for(auto* Part:{HeldObject.Get(),SlidePart.Get(),MagazinePart.Get(),ActionFX.Get(),HotFX.Get()})Part->SetMaterial(0,Finish);
+    if(auto* Arc=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/NightRelayGenerated/M_NRActionLight.M_NRActionLight"),nullptr,LOAD_NoWarn))
+        HotFX->SetMaterial(0,Arc);
+    if(Finish||Cloth)Apparel=HeldObject->CreateDynamicMaterialInstance(0,Finish?Finish:Cloth);
     auto* Lit=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/NightRelayGenerated/M_NREnamel.M_NREnamel"));
     if(Lit){Effects->SetMaterial(0,Lit);Wake->SetMaterial(0,Lit);Cable->SetMaterial(0,Lit);}
     ApplyOutfit(OutfitIndex);if(IsPlayerControlled())UpdateHuman(0);
@@ -125,8 +140,8 @@ void ANRCharacter::CycleOutfit(){ApplyOutfit((OutfitIndex+1)%4);}
 void ANRCharacter::ApplyOutfit(int32 I){
     OutfitIndex=FMath::Clamp(I,0,3);Rig.Reset();PoseDelay=0;
 }
-NRAction::Snapshot ANRCharacter::Snapshot()const{NRAction::Snapshot S;S.health=Inventory.health;S.medkits=Inventory.medkits;S.slot=Inventory.equipped;S.heat=Wanted.heat;S.weapon=Gun;S.ammo=Mags[0].ammo;S.reserve=Mags[0].reserve;S.rifle=Mags[1].ammo;S.rifleStock=Mags[1].reserve;S.shells=Mags[2].ammo;S.shellStock=Mags[2].reserve;S.outfit=OutfitIndex;S.yaw=GetActorRotation().Yaw;return S;}
-bool ANRCharacter::Restore(const NRAction::Snapshot& S){if(!S.valid())return false;Inventory.health=S.health;Inventory.medkits=S.medkits;Inventory.torch=false;Equip(S.slot);Wanted.heat=S.heat;Wanted.since=0;Gun=S.weapon;Mags[0]={S.ammo,S.reserve,0};Mags[1]={S.rifle,S.rifleStock,0};Mags[2]={S.shells,S.shellStock,0};bTrigger=false;SwapDelay=Loading=Fall=AlertTime=Hurt=Recoil=0;ApplyOutfit(S.outfit);SetActorRotation(FRotator(0,S.yaw,0));return true;}
+NRAction::Snapshot ANRCharacter::Snapshot()const{NRAction::Snapshot S;S.health=Inventory.health;S.medkits=Inventory.medkits;S.slot=Inventory.equipped;S.heat=Wanted.heat;S.weapon=Gun;S.ammo=Mags[0].ammo;S.reserve=Mags[0].reserve;S.rifle=Mags[1].ammo;S.rifleStock=Mags[1].reserve;S.shells=Mags[2].ammo;S.shellStock=Mags[2].reserve;S.precision=Mags[3].ammo;S.precisionStock=Mags[3].reserve;S.combatXP=Action.XP;S.outfit=OutfitIndex;S.yaw=GetActorRotation().Yaw;return S;}
+bool ANRCharacter::Restore(const NRAction::Snapshot& S){if(!S.valid())return false;Inventory.health=S.health;Inventory.medkits=S.medkits;Inventory.torch=false;Equip(S.slot);Wanted.heat=S.heat;Wanted.since=0;Gun=S.weapon;Mags[0]={S.ammo,S.reserve,0};Mags[1]={S.rifle,S.rifleStock,0};Mags[2]={S.shells,S.shellStock,0};Mags[3]={S.precision,S.precisionStock,0};ClearAction(true);Action.XP=S.combatXP;bTrigger=false;SwapDelay=Loading=Fall=AlertTime=Hurt=Recoil=0;ApplyOutfit(S.outfit);SetActorRotation(FRotator(0,S.yaw,0));return true;}
 
 void ANRCharacter::UseMedkit(){Inventory.Heal();}
 bool ANRCharacter::UseVirtualService(NRFacility::Wallet& Wallet,NRFacility::Role ServiceRole,double Now,double Distance){return !bNPCPreview&&!bTransitManaged&&GetCharacterMovement()&&Wallet.Trade(ServiceRole,Inventory,Now,Distance,GetCharacterMovement()->IsMovingOnGround());}
@@ -139,11 +154,15 @@ void ANRCharacter::SetupPlayerInputComponent(UInputComponent* Input){
     Input->BindAction("Reel",IE_Released,this,&ANRCharacter::WindOff).bConsumeInput=false;
     Input->BindAction("SelectCarbine",IE_Pressed,this,&ANRCharacter::Carbine);
     Input->BindAction("SelectShotgun",IE_Pressed,this,&ANRCharacter::Shotgun);
+    Input->BindAction("SelectPrecision",IE_Pressed,this,&ANRCharacter::Precision);
+    Input->BindAction("SelectSaber",IE_Pressed,this,&ANRCharacter::Saber);
+    Input->BindAction("SelectBaton",IE_Pressed,this,&ANRCharacter::Baton);
+    Input->BindAction("TakeCover",IE_Pressed,this,&ANRCharacter::ToggleCover);
     Input->BindAction("NextGun",IE_Pressed,this,&ANRCharacter::NextGun);
     Input->BindAction("FireGun",IE_Pressed,this,&ANRCharacter::PullTrigger);
     Input->BindAction("FireGun",IE_Released,this,&ANRCharacter::ReleaseTrigger);
     Input->BindAxis("MoveForward",this,&ANRCharacter::Forward); Input->BindAxis("MoveRight",this,&ANRCharacter::Right);
-    Input->BindAxis("Turn",this,&APawn::AddControllerYawInput); Input->BindAxis("LookUp",this,&APawn::AddControllerPitchInput);
+    Input->BindAxis("Turn",this,&ANRCharacter::WeaponTurn); Input->BindAxis("LookUp",this,&ANRCharacter::WeaponPitch);
     Input->BindAxis("TurnRate",this,&ANRCharacter::TurnRate); Input->BindAxis("LookRate",this,&ANRCharacter::LookRate);
     Input->BindAction("Jump",IE_Pressed,this,&ACharacter::Jump); Input->BindAction("Jump",IE_Released,this,&ACharacter::StopJumping);
     Input->BindAction("Sprint",IE_Pressed,this,&ANRCharacter::SprintOn); Input->BindAction("Sprint",IE_Released,this,&ANRCharacter::SprintOff);
@@ -157,12 +176,27 @@ void ANRCharacter::SetupPlayerInputComponent(UInputComponent* Input){
     Input->BindAxis("MapNorth",this,&ANRCharacter::MapNorth);Input->BindAxis("MapEast",this,&ANRCharacter::MapEast);
     Input->BindAction("MapZoomIn",IE_Pressed,this,&ANRCharacter::MapZoomIn);Input->BindAction("MapZoomOut",IE_Pressed,this,&ANRCharacter::MapZoomOut);Input->BindAxis("MapZoomRate",this,&ANRCharacter::MapZoomRate);
 }
-void ANRCharacter::Forward(float V){if(Controller&&Inventory.health>0&&!bTransitManaged&&!MenuActive()) AddMovementInput(FRotationMatrix(FRotator(0,Controller->GetControlRotation().Yaw,0)).GetUnitAxis(EAxis::X),V);}
-void ANRCharacter::Right(float V){if(Controller&&Inventory.health>0&&!bTransitManaged&&!MenuActive()) AddMovementInput(FRotationMatrix(FRotator(0,Controller->GetControlRotation().Yaw,0)).GetUnitAxis(EAxis::Y),V);}
-void ANRCharacter::TurnRate(float V){AddControllerYawInput(V*120.f*GetWorld()->GetDeltaSeconds());}
-void ANRCharacter::LookRate(float V){AddControllerPitchInput(V*100.f*GetWorld()->GetDeltaSeconds());}
-void ANRCharacter::SprintOn(){if(Stamina>5) bSprinting=true;} void ANRCharacter::SprintOff(){bSprinting=false;}
-void ANRCharacter::AimOn(){if(!MenuActive()&&!bSwimming&&!bTransitManaged)bAiming=true;} void ANRCharacter::AimOff(){bAiming=false;}
+void ANRCharacter::Forward(float V){
+    if(!Controller||Inventory.health<=0||bTransitManaged||MenuActive()||Action.Slash.Active()||Action.Follow.Active())return;
+    if(InCover()){if(V<-.30f)Action.Cover.Stuck=false;else return;}
+    AddMovementInput(FRotator(0,Controller->GetControlRotation().Yaw,0).Vector(),V);
+}
+void ANRCharacter::Right(float V){
+    if(!Controller||Inventory.health<=0||bTransitManaged||MenuActive()||Action.Slash.Active()||Action.Follow.Active())return;
+    const FVector RightSide=InCover()?FVector::CrossProduct(Action.Cover.Normal,FVector::UpVector):
+        FRotationMatrix(FRotator(0,Controller->GetControlRotation().Yaw,0)).GetUnitAxis(EAxis::Y);
+    if(InCover()&&FMath::Abs(V)>.15f)Action.Cover.Sign=V>0?1.:-1.;
+    AddMovementInput(RightSide,V);
+}
+void ANRCharacter::TurnRate(float V){WeaponTurn(V*120.f*GetWorld()->GetDeltaSeconds());}
+void ANRCharacter::LookRate(float V){WeaponPitch(V*100.f*GetWorld()->GetDeltaSeconds());}
+void ANRCharacter::SprintOn(){
+    if(Action.Follow.Camera()){InterruptSequence();return;}
+    if(Stamina>5&&!MenuActive()&&!Action.Slash.Active()){AimOff();Action.Cover.Stuck=false;bSprinting=true;}
+}
+void ANRCharacter::SprintOff(){bSprinting=false;}
+void ANRCharacter::AimOn(){if(!MenuActive()&&!bSwimming&&!bTransitManaged){bAiming=Action.bAimHeld=true;Action.Hold=0.;bSprinting=false;}}
+void ANRCharacter::AimOff(){bAiming=Action.bAimHeld=false;Action.Hold=0.;}
 namespace {ANRHUD* MapHud(AController* C){auto* PC=Cast<APlayerController>(C);return PC?Cast<ANRHUD>(PC->GetHUD()):nullptr;}}
 void ANRCharacter::ToggleMap(){if(auto* H=MapHud(Controller))H->ToggleMap();}
 void ANRCharacter::TogglePointer(){if(auto* H=MapHud(Controller))H->TogglePointer();}
@@ -226,7 +260,7 @@ void ANRCharacter::Tick(float D){
         SetActorTickInterval(Near?.033f:.12f);
     }
     if(!bNPCPreview)UpdateLine(D);
-    TickCombat(D);UpdateHuman(D);
+    TickCombat(D);UpdateHuman(D);DrawActionFX(D);
     Conversation=FMath::Max(0.f,Conversation-D);Delighted=FMath::Max(0.f,Delighted-D);
     if(bHoldingLine)DrawLineCable();
     const float Rain=NRWeather::Exposure(GetWorld(),GetActorLocation());
@@ -238,9 +272,9 @@ void ANRCharacter::Tick(float D){
     Wanted.Tick(D);
     if(bHoldingLine)Stamina=FMath::Max(0.f,Stamina-D*(bReeling?15.f:5.f));
     else if(bSprinting&&GetVelocity().SizeSquared2D()>100.f) Stamina=FMath::Max(0.f,Stamina-(bSwimming?12.f:18.f)*D);
-    else Stamina=FMath::Min(100.f,Stamina+12.f*D);
+    else if(!Action.Slash.Active()&&Action.Slash.Guard<.2)Stamina=FMath::Min(100.f,Stamina+12.f*D);
     if(Stamina<=0.f)bSprinting=false;
-    GetCharacterMovement()->MaxWalkSpeed=bAiming?240.f:bSprinting?700.f:450.f;
+    GetCharacterMovement()->MaxWalkSpeed=Action.Slash.Active()?0.f:InCover()?136.f:Action.Optic>.15?92.f:bAiming?218.f:bSprinting?700.f:450.f;
     const bool Eye=InFirstPerson();
     const double Speed=GetVelocity().Size2D();
     const bool Grounded=GetCharacterMovement()->IsMovingOnGround();
@@ -250,9 +284,9 @@ void ANRCharacter::Tick(float D){
     const float Travel=float(FMath::Clamp((Speed-690.)/1600.,0.,1.));
     const auto* ActiveMode=GetWorld()->GetAuthGameMode<ANRGameMode>();
     const bool Indoors=ActiveMode&&(ActiveMode->InsideBuilding()||ActiveMode->InShop()||ActiveMode->AtHome());
-    Boom->TargetArmLength=FMath::FInterpTo(Boom->TargetArmLength,bTransitManaged&&!DrivingSeat?float(240.-SeatBlend*164.):Indoors?(bAiming?88.f:135.f):bSwimming?310.f:bHoldingLine?462.f:bAiming?158.f:380.f,D,10.f);
+    Boom->TargetArmLength=FMath::FInterpTo(Boom->TargetArmLength,bTransitManaged&&!DrivingSeat?float(240.-SeatBlend*164.):Indoors?(bAiming?88.f:135.f):bSwimming?310.f:bHoldingLine?462.f:bAiming&&!IsMelee()?151.f:380.f,D,10.f);
     Boom->SocketOffset=FMath::VInterpTo(Boom->SocketOffset,bTransitManaged&&!DrivingSeat?FVector(0,18.*Shoulder,55.-42.*SeatBlend):Indoors?FVector(0,30*Shoulder,53-GroundDip):bSwimming?FVector(0,22,75+WaterOffset):bAiming?FVector(0,55*Shoulder,60):FVector(0,41*Shoulder,65-GroundDip),D,9.f);
-    const float DesiredFov=bAiming&&Armed()?(Eye?61.f:64.f):(Eye?88.f:86.f)+Travel*10.f+(bSprinting?3.f:0.f);
+    const float DesiredFov=bAiming&&Armed()&&!IsMelee()?(Eye?61.f:64.f):(Eye?88.f:86.f)+Travel*10.f+(bSprinting?3.f:0.f);
     Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,DesiredFov,D,11.f));
     if(Torch->IsVisible()){
         Torch->SetWorldLocation(GetActorLocation()+GetActorQuat().RotateVector(HeadViewOffset())+GetControlRotation().Vector()*17.);
@@ -260,8 +294,8 @@ void ANRCharacter::Tick(float D){
     }
 }
 
-void ANRCharacter::MapZoomIn(){if(MenuActive()){if(auto* H=MapHud(Controller))H->ZoomMap(1.);}else if(Armed())NextGun();}
-void ANRCharacter::MapZoomOut(){if(MenuActive()){if(auto* H=MapHud(Controller))H->ZoomMap(-1.);}else if(Armed())SelectGun((Gun+2)%3);}
+void ANRCharacter::MapZoomIn(){if(MenuActive()){if(auto* H=MapHud(Controller))H->ZoomMap(1.);}else if(Armed())ZoomWeapon(1);}
+void ANRCharacter::MapZoomOut(){if(MenuActive()){if(auto* H=MapHud(Controller))H->ZoomMap(-1.);}else if(Armed())ZoomWeapon(-1);}
 void ANRCharacter::MapZoomRate(float V){if(auto* H=MapHud(Controller))H->ZoomMap(V*3.*GetWorld()->GetDeltaSeconds());}
 
 void ANRCharacter::MapPress(){if(MenuActive()){if(auto* H=MapHud(Controller))H->MapPress();}else PullTrigger();}

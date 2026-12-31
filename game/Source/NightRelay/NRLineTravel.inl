@@ -12,11 +12,13 @@ FVector ANRCharacter::HeadViewOffset()const{
 }
 void ANRCharacter::CalcCamera(float D,FMinimalViewInfo& Out){
     Super::CalcCamera(D,Out);
-    if(!InFirstPerson()||!IsPlayerControlled())return;
+    if(!IsPlayerControlled())return;
+    if(!InFirstPerson()){TrackCamera(D,Out);return;}
     Out.Location=GetActorTransform().TransformPosition(HeadViewOffset());
     Out.Rotation=GetControlRotation();
     Out.Rotation.Roll=.31*StepBob*FMath::Sin(HumanPhase)+(bSwimming?1.87*FMath::Sin(Stroke):0.);
     Out.FOV=Camera->FieldOfView;
+    TrackCamera(D,Out);
 }
 bool ANRCharacter::FindAnchor(FVector& Spot,UPrimitiveComponent*& Surface)const{
     auto* PC=Cast<APlayerController>(Controller);if(!PC||!GetWorld())return false;

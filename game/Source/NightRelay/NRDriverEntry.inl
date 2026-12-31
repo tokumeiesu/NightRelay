@@ -12,7 +12,9 @@ struct FNRDriverEntry {
     FVector Seat=FVector::ZeroVector,ClosedGrip=FVector::ZeroVector,CustomAxis=FVector::ZeroVector;
     TArray<FVector> Route;TArray<double> Distance;
     double Clock=0.,Walk=0.,Yaw=0.,Clearance=252.,Height=0.;
-    bool Out=false,Slider=false,Unlatched=false,LatchSound=false;
+    bool Out=false,Slider=false,Unlatched=false,LatchSound=false,Started=false,Selected=false;
+    double Ref()const{return NRBoard::Time(Clock-Walk,Slider,Out);}
+    FVector Eye()const{return NRBoard::SeatEye(Seat,Pilot->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());}
     FTransform Frame()const{return Road.IsValid()?Road->CabinFrame():Vehicle->GetActorTransform();}
     FVector Grip(double Open,bool Inside=false,double Pull=0.)const{
         if(Road.IsValid())return Frame().InverseTransformPosition(Road->AccessGrip(float(Open),Inside,float(Pull)));
@@ -142,6 +144,8 @@ bool ANRVehicleController::BeginDriverMove(ANRCharacter* C,APawn* Vehicle,bool L
         M->SetThrottleInput(0);M->SetSteeringInput(0);M->SetBrakeInput(1);M->SetHandbrakeInput(true);
     }
 #endif
+    if(!Leaving)bBeforeDrive=bFirstView;
+    bEntryEyes=true;
     Entry=Move;Driver=C;
     C->SetTransitManaged(true);C->GetCharacterMovement()->StopMovementImmediately();C->SetBase(static_cast<UPrimitiveComponent*>(nullptr));C->GetCharacterMovement()->DisableMovement();
     C->SetActorEnableCollision(false);C->SetActorHiddenInGame(false);C->SetRidePose(Leaving?1.f:0.f,true);
@@ -151,7 +155,7 @@ bool ANRVehicleController::BeginDriverMove(ANRCharacter* C,APawn* Vehicle,bool L
 }
 void ANRVehicleController::CancelDriverMove(){
     if(!Entry)return;
-    auto Move=Entry;Entry.Reset();
+    auto Move=Entry;Entry.Reset();ClearBoardView();
     auto* C=Move->Pilot.Get();auto* V=Move->Vehicle.Get();
     if(V)Move->Door(0.,0.,false);
     if(!C){Driver=nullptr;return;}
@@ -161,7 +165,7 @@ void ANRVehicleController::CancelDriverMove(){
     }
     C->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
     if(GetPawn()!=C)Possess(C);
-    if(!Move->Out)C->SetActorLocation(Move->Original);
+    if(!Move->Out){C->SetActorLocation(Move->Original);bFirstView=bBeforeDrive;C->SetFirstView(bFirstView);}
     C->SetActorEnableCollision(true);C->SetTransitManaged(false);C->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     Driver=nullptr;bHandbrake=false;
 }
@@ -174,26 +178,25 @@ void ANRVehicleController::StepDriverMove(float Dt){
     const double D=FMath::Clamp(double(Dt),0.,.09);Move.Clock+=D;
     const auto Frame=Move.Frame();
     const double T=Move.Clock-Move.Walk;
-    const double Unseal=.38,Wide=Move.Slider?1.33:1.14,Transfer=Wide+.93,End=Transfer+(Move.Slider?1.:.84);
-    auto Blend=[&](double A,double B){return FMath::SmoothStep(A,B,T);};
-    const double Open=Blend(Unseal,Wide)*(1.-Blend(Transfer+.06,End-.09));
-    const double Pull=Blend(.2,Unseal)*(1.-Blend(Unseal+.07,Wide-.09));
-    if(!Move.Unlatched&&T>=Unseal){
+    const double F=Move.Ref();
+    const auto Ease=[&](double A,double B){return NRTrack::Ease(F,A,B);};
+    const double Open=NRBoard::Open(F);
+    const double Pull=NRTrack::Window(F,6.,10.,13.,20.);
+    if(!Move.Unlatched&&(Move.Out?F<=50.:F>=10.)){
         if(Move.Road.IsValid()&&!Move.Road->CanOpenFrom(C)){CancelDriverMove();return;}
         Move.Unlatched=true;NRAudio::PlayDoorClunk(V,V->GetWorld(),Frame.TransformPosition(Move.ClosedGrip),true);
     }
-    if(!Move.LatchSound&&T>=End-.12){
+    if(!Move.LatchSound&&(Move.Out?F<=10.:F>=50.)){
         Move.LatchSound=true;NRAudio::PlayDoorClunk(V,V->GetWorld(),Frame.TransformPosition(Move.ClosedGrip),false);
     }
-    Move.Door(Open,Move.Out?0.:Pull,true);
+    Move.Door(Open,Pull,true);
     double Yaw=0.;
     FVector Local;
-    const double Relative=Blend(Wide-.02,Transfer);
-    const double EntryPhase=Move.Out?1.-Relative:Relative;
+    const double EntryPhase=NRBoard::Across(F);
     const double Duck=FMath::Sin(UE_DOUBLE_PI*EntryPhase);
     const auto Threshold=FVector(Move.ClosedGrip.X+8.,Move.ClosedGrip.Y-15.,Move.Height+4.);
     const double Crouch=Move.Slider?.64:1.;
-    const double Bend=Crouch*FMath::SmoothStep(.03,.49,EntryPhase)*(1.-FMath::SmoothStep(.56,1.,EntryPhase));
+    const double Bend=Crouch*NRTrack::Window(F,25.,38.,41.,49.);
     double Seat=FMath::SmoothStep(.43,.96,EntryPhase);
     if(T<0.){
         Local=Move.StepRoute(Move.Clock,Yaw);Seat=0.;
@@ -204,8 +207,8 @@ void ANRVehicleController::StepDriverMove(float Dt){
         Local=FMath::Lerp(Doorway,Move.Seat,Sit);
         Local.Z+=Duck*4.;
         const double Heading=Move.Slider?87.:56.-Open*17.;
-        Yaw=FMath::Lerp(FMath::Lerp(Heading,Move.Out?-82.:94.,Hall),0.,Sit);
-        const double Lean=Open*(Move.Out?1.-Relative:Relative);
+        Yaw=FMath::Lerp(FMath::Lerp(Heading,82.,Hall),0.,Sit);
+        const double Lean=Open*EntryPhase;
         Local+=FVector(Lean*9.,-Lean*20.,0.);
         Yaw-=22.*Lean;
     }
@@ -228,17 +231,50 @@ void ANRVehicleController::StepDriverMove(float Dt){
             C->PlantFoot(I,Frame.TransformPosition(Foot),FMath::SmoothStep(0.,.1,EntryPhase)*(1.-FMath::SmoothStep(.81,1.,EntryPhase)));
         }
     }
-    if(T>=0.){
-        const bool Inner=Move.Out?T<Wide+.49:T>=Wide+.49;
-        const double First=Blend(.01,.28)*(1.-Blend(Wide-.05,Wide+.21));
-        const double Last=Blend(Transfer-.24,Transfer+.04)*(1.-Blend(End-.13,End));
-        const double Weight=FMath::Max(First,Last);
-        const double Grip=FMath::Max(Blend(.2,.36)*(1.-Blend(Wide-.03,Wide+.13)),
-            Blend(Transfer-.09,Transfer+.1)*(1.-Blend(End-.18,End-.04)));
+    if(T>=-.24){
+        const bool Inner=F>=32.;
+        const double First=NRTrack::Window(F,-3.,9.,17.,23.);
+        const double Last=NRTrack::Window(F,35.,42.,46.,51.);
+        const double Grip=FMath::Max(NRTrack::Window(F,6.,10.,15.,21.),NRTrack::Window(F,39.,42.,46.,49.));
         const FVector Normal=FQuat(FVector::UpVector,Move.Slider?0.:Open*1.15).RotateVector({0.,Inner?1.:-1.,0.});
-        C->ReachHandle(Frame.TransformPosition(Move.Grip(Open,Inner,Pull)),Frame.TransformVectorNoScale(Normal),float(Weight),float(Grip),Inner?0:1);
+        const FVector Eye=Move.Eye();
+        const bool Left=Move.ClosedGrip.Y<0.;
+        const int32 DoorHand=Left?0:1,ReachHand=1-DoorHand;
+        const double Toward=Left?1.:-1.;
+        const int32 PullHand=Inner?ReachHand:DoorHand;
+        const bool UseEyes=bEntryEyes&&T>=-.15;
+        C->CabinArms(UseEyes);
+        // The outer hand leads, the other crosses the chest to the inner pull.
+        const auto InnerGrip=Move.Grip(Open,true);
+        const auto Target=Frame.TransformPosition(Move.Grip(Open,Inner,Pull));
+        C->ReachHandle(Target,Frame.TransformVectorNoScale(Normal),float(FMath::Max(First,Last)),float(Grip),PullHand);
+        auto Palm=[&](int32 Hand,FVector P,FVector Dir,double Weight,double Curl){
+            C->PalmTarget(Hand,Frame.TransformPosition(P),Frame.TransformVectorNoScale(Dir),Weight,Curl);
+        };
+        const double Brace=NRTrack::Window(F,29.,37.,43.,49.);
+        const auto BracePoint=InnerGrip+FVector(-11.,2.*Toward,-11.);
+        const double ReachWheel=Ease(48.,58.);
+        Palm(DoorHand,FMath::Lerp(BracePoint,Eye+NRBoard::Grasp(DoorHand,0.),ReachWheel),
+            FMath::Lerp(FVector(.48,-Toward,-.15),FVector(.97,.08*Toward,.32),ReachWheel),FMath::Max(Brace,ReachWheel),.48+.38*ReachWheel);
+        auto Mirror=[&](FVector P){P.Y*=Toward;return P;};
+        const double Press=Ease(48.,58.),Shift=Ease(69.,78.),Both=Ease(90.,101.);
+        const auto Button=Eye+Mirror(NRBoard::Starter())+FVector(1.1*NRTrack::Window(F,59.,62.,65.,68.),0.,0.);
+        const auto Shifter=Eye+Mirror(NRBoard::Selector())-FVector(3.5*Ease(78.,84.),0.,0.);
+        const FVector Lap=Eye+Mirror({19.,19.,-56.});
+        const FVector Console=FMath::Lerp(FMath::Lerp(Lap,Button,Press),Shifter,Shift);
+        const auto Aim=FMath::Lerp(FVector(1.,0.,.10),FVector(.79,-.10*Toward,-.59),Shift);
+        Palm(ReachHand,FMath::Lerp(Console,Eye+NRBoard::Grasp(ReachHand,0.),Both),
+            FMath::Lerp(Aim,FVector(.97,-.08*Toward,.32),Both),Ease(47.,51.),.12+.57*Shift+.17*Both);
+        BoardView(V,Eye,F,float(D),bCurrentBus&&!Move.Road.IsValid());
+        if(!Move.Out&&!Move.Started&&F>=62.){
+            if(auto* RoadVehicle=Move.Road.Get())RoadVehicle->WakeWipers(NRWeather::Exposure(GetWorld(),Frame.TransformPosition(Eye)));
+            Move.Started=true;NRAudio::PlayEnginePulse(V,GetWorld(),Frame.TransformPosition(Eye),.23f);
+        }
+        if(!Move.Out&&!Move.Selected&&F>=82.){
+            Move.Selected=true;NRAudio::PlayDoorChime(V,GetWorld(),Frame.TransformPosition(Shifter));
+        }
     }
-    if(T<End)return;
+    if(Move.Out?F>0.:F<NRBoard::Last)return;
     Move.Door(0.,0.,false);
     if(!Move.Out){
         C->AttachToActor(V,FAttachmentTransformRules::KeepWorldTransform);C->SetRidePose(1.f,true,FVector::ZeroVector,.16f);
@@ -258,12 +294,15 @@ void ANRVehicleController::StepDriverMove(float Dt){
             M->SetUseAutomaticGears(true);M->SetTargetGear(1,true);M->SetBrakeInput(0.f);M->SetHandbrakeInput(false);
         }
 #endif
-        SetViewTargetWithBlend(V,.39f,VTBlend_Cubic,0.f,true);
+        bFirstView=bEntryEyes;bSeatWrap=false;
+        C->CabinArms(bFirstView&&bTrackedControls);
+        SetViewTargetWithBlend(V,bFirstView?.10f:.39f,VTBlend_Cubic,0.f,true);
         ClientMessage(TEXT("W/S 加速・ブレーキ　A/D 操舵　R 後退　X 視点切替　E 降車"));
     }else{
         bAutoManageActiveCameraTarget=false;Possess(C);bAutoManageActiveCameraTarget=true;
         if(GetPawn()!=C){if(GetPawn()!=V)Possess(V);CancelDriverMove();return;}
         C->SetActorRotation(FRotator(0,C->GetActorRotation().Yaw,0));
+        ClearBoardView();bFirstView=bBeforeDrive;C->SetFirstView(bFirstView);
         C->SetTransitManaged(false);C->SetActorEnableCollision(true);
         C->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         SetControlRotation(C->GetActorRotation());SetViewTargetWithBlend(C,.35f,VTBlend_Cubic,0.f,true);
@@ -276,8 +315,23 @@ bool ANRVehicleController::DriverMoveView(FMinimalViewInfo& View)const{
     const auto& M=*Entry;const auto Frame=M.Frame();
     const auto Eye=M.Pilot->GetActorLocation()+FVector(0,0,17.);
     const FVector Handle=Frame.TransformPosition(M.ClosedGrip+FVector(0,0,26.));
-    const double Mix=FMath::SmoothStep(FMath::Max(0.,M.Walk-.64),M.Walk+.23,M.Clock);
+    const double Mix=M.Out?(bEntryEyes?1.:FMath::SmoothStep(0.,.21,M.Clock)):
+        FMath::SmoothStep(FMath::Max(0.,M.Walk-.42),M.Walk+.055,M.Clock);
     if(Mix<=.001)return false;
+    if(bEntryEyes){
+        FVector Local;FRotator Head;float Lens=88.f;
+        NRBoard::Eye(M.Ref(),M.Eye(),M.ClosedGrip,Local,Head,Lens);
+        FVector Viewpoint=Frame.TransformPosition(Local);
+        const auto HeadQ=Frame.GetRotation()*Head.Quaternion();
+        FCollisionQueryParams Check(SCENE_QUERY_STAT(NRBoardEye),false,M.Pilot.Get());Check.AddIgnoredActor(M.Vehicle.Get());
+        const auto Focus=M.Pilot->GetActorLocation()+FVector(0.,0.,32.);
+        FHitResult Wall;
+        if(GetWorld()->SweepSingleByChannel(Wall,Focus,Viewpoint,FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(5.),Check))
+            Viewpoint=Wall.Location+Wall.Normal*2.;
+        View.Location=FMath::Lerp(View.Location,Viewpoint,Mix);
+        View.Rotation=FQuat::Slerp(View.Rotation.Quaternion(),HeadQ,Mix).Rotator();
+        View.FOV=FMath::Lerp(View.FOV,Lens,float(Mix));return true;
+    }
     const FVector At=FMath::Lerp(Eye,Handle,.46);
     FVector Camera=At+Frame.TransformVectorNoScale({-185.,-272.,98.});
     FCollisionQueryParams Q(SCENE_QUERY_STAT(NRDriverCamera),false,M.Pilot.Get());Q.AddIgnoredActor(M.Vehicle.Get());

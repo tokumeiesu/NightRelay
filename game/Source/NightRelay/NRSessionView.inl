@@ -21,7 +21,7 @@ inline FString Title(Page Current){
     }
 }
 inline FString Name(const FMenu& M,int32 Slot){
-    const TCHAR* Main[]={TEXT("ゲームに戻る"),TEXT("ワールドマップ"),TEXT("通信記録"),TEXT("装備と持ち物"),TEXT("マイホーム"),
+    const TCHAR* Main[]={TEXT("ゲームに戻る"),TEXT("ワールドマップ"),TEXT("通信記録"),TEXT("持ち物・着替え"),TEXT("マイホーム"),
                         TEXT("セーブとロード"),TEXT("カメラと表示"),TEXT("操作ガイド"),TEXT("データと接続"),TEXT("ゲームを終了")};
     const TCHAR* Settings[]={TEXT("視点の感度"),TEXT("上下反転"),TEXT("ミニマップ"),TEXT("方位計"),TEXT("表示情報"),TEXT("音量"),TEXT("描画品質"),TEXT("\u81ea\u52d5\u30bb\u30fc\u30d6\u9593\u9694"),TEXT("時刻"),TEXT("時刻の進行"),TEXT("天候"),TEXT("設定を初期値に戻す"),TEXT("戻る")};
     const TCHAR* Controls[]={TEXT("移動とアクション"),TEXT("車と公共交通"),TEXT("航空機と船"),TEXT("地図と暮らし"),TEXT("装備と買い物"),TEXT("場所と経路"),TEXT("戻る")};
@@ -130,8 +130,8 @@ inline void MapView(const Paint& D,const FMenu& M,float X,float Y,float Width,fl
 inline void Guide(const Paint& D,int32 Topic,float X,float Y,float Width){
     static const TCHAR* Help[][2]={
         {TEXT("W A S D  /  Shift"),TEXT("移動  /  ダッシュ")},{TEXT("Space  /  X"),TEXT("ジャンプ  /  一人称と三人称を切り替え")},
-        {TEXT("Q  /  左 Ctrl"),TEXT("照準の建物にラインを掛ける  /  巻き上げる")},{TEXT("1  2  3  4  5"),TEXT("素手・ライト・ハンドガン・カービン・散弾銃")},
-        {TEXT("右ボタン  /  左ボタン"),TEXT("狙う  /  射撃")},{TEXT("ホイール  /  T"),TEXT("武器を変更  /  リロード")},
+        {TEXT("Q  /  左 Ctrl"),TEXT("ラインを掛ける  /  巻き上げ・銃でカバー")},{TEXT("1・2  /  3 ～ 6"),TEXT("素手・ライト  /  拳銃・カービン・散弾銃・狙撃銃")},
+        {TEXT("右ボタン  /  左ボタン"),TEXT("狙う・ガード  /  撃つ・長押しで連撃")},{TEXT("ホイール  /  T"),TEXT("狙撃の倍率  /  リロード")},
         {TEXT("H  /  C"),TEXT("救急キットを使う  /  着替える")},{TEXT("水辺  /  Shift"),TEXT("深い場所へ進むと泳ぐ  /  速く泳ぐ")},
         {TEXT("N  /  V"),TEXT("車種を選ぶ  /  車を呼ぶ")},{TEXT("E  /  F9"),TEXT("乗車と降車  /  バスを呼ぶ")},
         {TEXT("W  /  S"),TEXT("アクセル  /  ブレーキ")},{TEXT("A  /  D"),TEXT("ハンドル操作")},
@@ -142,12 +142,12 @@ inline void Guide(const Paint& D,int32 Topic,float X,float Y,float Width){
         {TEXT("マウス  /  右スティック"),TEXT("機首の向きを調節")},{TEXT("X"),TEXT("コックピットと追従カメラを切り替え")},
         {TEXT("船を呼ぶ"),TEXT("水深が確保できる水辺に近づく")},{TEXT("降りる"),TEXT("安全な速度と高度に戻してから降りる")},
         {TEXT("M  /  Home"),TEXT("地図を開閉  /  現在地に戻す")},{TEXT("ドラッグ  /  ホイール"),TEXT("地図を移動  /  カーソル位置を拡大縮小")},
-        {TEXT("クリック  /  G"),TEXT("目的地を選ぶ  /  経路を設定")},{TEXT("Tab  /  P"),TEXT("装備を開く  /  景色を眺める")},
+        {TEXT("クリック  /  G"),TEXT("目的地を選ぶ  /  経路を設定")},{TEXT("Tab  /  P"),TEXT("武器ホイール  /  景色を眺める")},
         {TEXT("店の入口"),TEXT("自動ドアに近づき、そのまま歩いて入る")},{TEXT("J  /  H"),TEXT("レジで購入・自宅で休む  /  回復")},
         {TEXT("F5  /  F11"),TEXT("セーブ  /  ロード")},{TEXT("Esc  /  Start"),TEXT("ゲームメニューを開く")},
-        {TEXT("Tab  /  右クリック"),TEXT("装備画面を開閉  /  閉じる")},{TEXT("方向キー  /  ホイール"),TEXT("装備するものを選ぶ")},
+        {TEXT("Tab  /  I"),TEXT("武器ホイール  /  持ち物")},{TEXT("方向キー  /  ホイール"),TEXT("武器や道具を選択")},
         {TEXT("Enter  /  クリック"),TEXT("選択した装備や持ち物を使う")},{TEXT("PgUp  /  PgDn"),TEXT("持ち物の前のページ  /  次のページ")},
-        {TEXT("6  /  7"),TEXT("装備画面で食事  /  飲み物を使う")},{TEXT("B"),TEXT("手持ちの補給品を自動で選んで使う")},
+        {TEXT("7  /  8"),TEXT("光刃剣  /  警棒")},{TEXT("B"),TEXT("自動補給  /  持ち物の J・K で飲食")},
         {TEXT("←  /  →"),TEXT("店内のレジで商品を選ぶ")},{TEXT("J"),TEXT("商品を購入する  /  自販機で飲料を買う")},
         {TEXT("M  →  L"),TEXT("地図から周辺の店、交通、駐車場を探す")},{TEXT("←  /  →"),TEXT("周辺の一覧で分類を切り替える")},
         {TEXT("↑ ↓  /  Enter"),TEXT("一覧から場所を選ぶ  /  ピンを置く")},{TEXT("PgUp  /  PgDn"),TEXT("前のページ  /  次のページ")},
@@ -273,10 +273,10 @@ void ANRHUD::DrawSession(){
             D.label(Menu.Look.Label(K),ContentX+ContentW,Floor-27,16,Aqua,1.f,ContentW*.2f,false,true);
         }else D.label(TEXT("←  →  で変更　　「編集項目」で顔の各部を調整"),ContentX+ContentW*.5f,Floor-25,15,Muted,.5f,ContentW,false,false);
     }else if(Panel==Page::Root){
-        const TCHAR* Titles[]={TEXT("現在地"),TEXT("目的地を選ぶ"),TEXT("最終便の周波数"),TEXT("携行品と装備"),TEXT("街の中で暮らす"),
+        const TCHAR* Titles[]={TEXT("現在地"),TEXT("目的地を選ぶ"),TEXT("最終便の周波数"),TEXT("持ち物・着替え"),TEXT("街の中で暮らす"),
             TEXT("旅の記録"),TEXT("プレイ環境"),TEXT("操作を確認"),TEXT("ワールドの情報"),TEXT("プレイを終了")};
         const TCHAR* Tips[]={TEXT("この地点からプレイを再開します。"),TEXT("写真を拡大して、行き先を選択できます。"),TEXT("受信した声と、次の目的地を確認します。"),
-            TEXT("道具を持ち替えたり、体力を回復できます。"),TEXT("建物を選び、自宅に家具を配置します。"),TEXT("立っている場所と装備を保存、または復元します。"),
+            TEXT("ライト、服、救急キット、飲食物と購入品を管理します。"),TEXT("建物を選び、自宅に家具を配置します。"),TEXT("立っている場所と装備を保存、または復元します。"),
             TEXT("視点移動の感度や画面上の情報量を調整します。"),TEXT("徒歩、運転、地図、暮らしの操作を確認します。"),
             TEXT("地図と地形の出典、データの状況、接続情報を表示します。"),TEXT("次の画面で終了するかどうかを確認します。")};
         Heading(TEXT("LOCAL  /  ")+FString::Printf(TEXT("%.5f   %.5f"),Menu.Location.X,Menu.Location.Y),Titles[K]);

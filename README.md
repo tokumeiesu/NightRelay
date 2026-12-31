@@ -1,4 +1,6 @@
-# Night Relay 0.3.480 / Unreal Engine 5
+# Night Relay 0.3.496 / Unreal Engine 5
+
+[戦闘・武器ホイール・持ち物・運転席の操作](game/NIGHTRELAY-0496.md) を更新しました。Tab は武器のみ、I は持ち物です。
 
 [地域の3D資料・標高の書き出し、取り込み再開、ローカル配信](game/NIGHTRELAY-0480.md) を追加しました。
 

@@ -3,6 +3,7 @@
 #include "GameFramework/Character.h"
 #include "NRGameplayState.h"
 #include "NRActionMath.h"
+#include "NRCombat.h"
 #include "NRFacilityPolicy.h"
 #include "NRAvatar.h"
 #include "NRCharacter.generated.h"
@@ -34,16 +35,25 @@ public:
         PoseDelay=0.f;
     }
     void ReleaseHandle(){ContactWeight=FingerGrip=0.f;ContactTTL=0.f;PoseDelay=0.f;}
+    void CabinArms(bool Active){
+        if(bCabinArms!=Active){bCabinArms=Active;PoseDelay=0.f;}
+        if(!Active)for(auto& Hand:CabinHand)Hand.Weight=0.;
+    }
+    void PalmTarget(int32 Index,const FVector& Point,const FVector& Direction,double Weight,double Curl){
+        auto& Hand=CabinHand[Index&1];Hand.Point=Point;Hand.Dir=Direction.GetSafeNormal();
+        Hand.Weight=FMath::Clamp(Weight,0.,1.);Hand.Curl=FMath::Clamp(Curl,0.,1.);PoseDelay=0.f;
+    }
+    bool HasCabinArms()const{return bCabinArms&&DrivingSeat&&!IsHidden();}
     bool InSeat()const{return SeatBlend>.98f;}
     void SetFirstView(bool Active);
     void ChangeShoulder(){if(!MenuActive())Shoulder=-Shoulder;}
     bool Swinging()const{return bHoldingLine;}
-    void ReleaseControls(){bTrigger=false;bAiming=false;bSprinting=false;bReeling=false;StopJumping();}
+    void ReleaseControls(){bTrigger=false;bAiming=false;Action.bAimHeld=false;Action.bPendingPress=false;Action.Slash.Queued=0.;Action.Slash.bHeldChain=false;bSprinting=false;bReeling=false;StopJumping();}
     bool HasLineTarget()const{return bHasTarget;}
     const FVector& LinePoint()const{return Anchor;}
     void DropLine();
     void ResetTravelPose(){
-        DropLine();ReleaseControls();ReleaseHandle();SetTransitManaged(false);
+        DropLine();ReleaseControls();ClearAction(true);ReleaseHandle();SetTransitManaged(false);
         bSwimming=false;SwimWeight=WaterOffset=WaterDelay=GripPose=0.f;
     }
     void WorkCounter(FLinearColor Colour,uint32 Seed);
@@ -68,9 +78,9 @@ public:
     bool BuySupply(NRFacility::Wallet& Wallet,int32 Kind,int32 Price);
     int32 UseSupply(int32 Only=0);
     int32 ActiveGun()const{return Gun;}
-    const NRAction::Combat& MagazineAt(int32 Index)const{return Mags[FMath::Clamp(Index,0,2)];}
+    const NRAction::Combat& MagazineAt(int32 Index)const{return Mags[FMath::Clamp(Index,0,int32(NRAction::WeaponCount)-1)];}
     void GearWeapon(int32 Which){
-        if(Which>=0&&Which<=2&&!bTransitManaged&&!bSwimming&&Inventory.health>0.){
+        if(Which>=0&&Which<NRAction::WeaponCount&&!bTransitManaged&&!bSwimming&&Inventory.health>0.){
             if(Gun==Which&&Inventory.equipped==2)return;
             Gun=Which;Equip(2);
         }
@@ -81,13 +91,21 @@ public:
     bool IsTransitManaged() const{return bTransitManaged;}
     void SetTransitManaged(bool Active){
         bTransitManaged=Active;
-        if(Active)ReleaseControls();
-        else {SetRidePose(0.f,false);ReleaseHandle();}
+        if(Active){ReleaseControls();ClearAction(true);}
+        else {CabinArms(false);SetRidePose(0.f,false);ReleaseHandle();}
     }
     void SelectGun(int32 Type);
     void NextGun();
-    void CycleLoadout(){if(!bTransitManaged&&!bSwimming&&Inventory.health>0){Gun=(Gun+1)%3;Equip(2);}}
-    const TCHAR* GunName()const{return Gun==0?TEXT("PISTOL"):Gun==1?TEXT("CARBINE"):TEXT("SHOTGUN");}
+    void CycleLoadout(){if(!bTransitManaged&&!bSwimming&&Inventory.health>0){Gun=(Gun+1)%NRAction::WeaponCount;Equip(2);}}
+    const TCHAR* GunName()const{return NRCombat::Name(Gun);}
+    bool IsArmed()const{return Armed();}
+    bool IsMelee()const{return Armed()&&NRAction::Blade(Gun);}
+    bool InCover()const{return Action.Cover.Stuck;}
+    const NRCombat::FState& ActionState()const{return Action;}
+    float LoadProgress()const{return Loading>0?float(1.-Loading/FMath::Max(.01,NRAction::Guns[Gun].load)):0.f;}
+    void ToggleCover();
+    void InterruptSequence();
+    void StopForPanel();
     float ReloadTime()const{return Loading;}
     float SpreadPixels()const;
     float HitTime()const{return Confirm;}
@@ -117,7 +135,12 @@ private:
     int32 ContactSide=1;
     FVector Feet[2]={FVector::ZeroVector,FVector::ZeroVector};
     double FootBlend[2]{};
-    bool DrivingSeat=false;
+    struct FPalmTarget {
+        FVector Point=FVector::ZeroVector,Dir=FVector::ForwardVector;
+        double Weight=0.,Curl=0.;
+    };
+    FPalmTarget CabinHand[2];
+    bool DrivingSeat=false,bCabinArms=false;
     float StepBob=0,GripPose=0,GroundDip=0,LastVz=0;
     void CastLine();
     void WindOn(){bReeling=true;}
@@ -139,7 +162,33 @@ private:
     TSharedPtr<FNRHumanRig> Rig;
     int32 OutfitIndex=0,Gun=0,PersonSeed=0;
     float HumanPhase=0,PoseClock=0,PoseDelay=0,Raise=0,Recoil=0,Stagger=0,Fall=0;
-    NRAction::Combat Mags[3]={{12,48,0.},{30,120,0.},{6,30,0.}};
+    NRAction::Combat Mags[NRAction::WeaponCount]={{12,48,0.},{30,120,0.},{6,30,0.},{5,25,0.},{0,0,0.},{0,0,0.}};
+    NRCombat::FState Action;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> SlidePart;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> MagazinePart;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> ActionFX;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> HotFX;
+    struct FShotQuery;
+    void ClearAction(bool Hard);
+    void UpdateAction(float D);
+    void UpdateCover(float D);
+    void UpdateAim(float D);
+    void StartAttack();
+    void StepAttack(float D);
+    void BladeTest(FVector A,FVector B,int32 Strike);
+    void ResolveContact(ANRCharacter* Other,const FHitResult& Hit,FVector Dir,float Power,double Factor);
+    void HitFeedback(const FHitResult& Hit,FVector Dir,int32 Kind);
+    void FollowShot(float D);
+    bool TrackCamera(float D,FMinimalViewInfo& Out);
+    void ActionAudio(int32 EventType);
+    void DrawActionFX(float D);
+    void ZoomWeapon(int32 Dir);
+    void WeaponTurn(float Value);
+    void WeaponPitch(float Value);
+    void Precision(){SelectGun(NRAction::Marksman);}
+    void Saber(){SelectGun(NRAction::Saber);}
+    void Baton(){SelectGun(NRAction::Baton);}
+    int32 ShellCount=0,Inserted=0;
     float Loading=0,SwapDelay=0,FlashTime=0,Confirm=0,Hurt=0,AlertTime=0,Fear=0;
     float BurstGap=0,Response=0,DownTime=0,RecoveryDelay=0;
     FVector SafeGround=FVector::ZeroVector;
@@ -156,7 +205,7 @@ private:
     bool CanShoot()const;
     bool MenuActive()const;
     void PullTrigger();
-    void ReleaseTrigger(){bTrigger=false;}
+    void ReleaseTrigger(){bTrigger=false;Action.Slash.bHeldChain=false;}
     void Carbine(){SelectGun(1);}
     void Shotgun(){SelectGun(2);}
     void FireShot();

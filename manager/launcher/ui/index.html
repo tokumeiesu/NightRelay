@@ -34,7 +34,7 @@
 
     <!-- Right compact utility rail -->
     <aside class="rail-right">
-      <button class="icon-pill" data-url="https://github.com/" title="GitHub">GH</button>
+      <button class="icon-pill" data-url="https://github.com/tokumeiesu/NightRelay" title="GitHub">GH</button>
       <button class="icon-pill" id="btnOpenWorld" title="ワールドキャッシュを開く">&#128193;</button>
       <button class="icon-pill" id="btnOpenLogs" title="ログを開く">&#128196;</button>
       <button class="icon-pill" id="btnPrune" title="キャッシュ軽量化整理">&#9851;</button>
@@ -49,6 +49,7 @@
         <div class="hero-pills">
           <button class="pill" id="btnVersionPill">バージョン情報</button>
           <button class="pill accent" id="btnQuickRegions">よく行く地域を選択</button>
+          <button class="pill update hidden" id="btnLauncherUpdate">ランチャーを更新</button>
           <span class="pill subtle" id="qualityPill">標準 512px / 生データ自動削除</span>
         </div>
       </section>
@@ -72,6 +73,10 @@
               <span>導入済み地域パック</span>
               <strong id="statRegions">0 地域</strong>
             </div>
+            <div class="news-row">
+              <span>配布・更新</span>
+              <strong id="statRelease">確認中...</strong>
+            </div>
           </div>
         </div>
 
@@ -84,14 +89,18 @@
             <div class="progress-track">
               <div class="progress-fill" id="progressFill"></div>
             </div>
-            <button class="mini-btn" id="btnPausePrefetch">一時停止</button>
+            <div class="progress-foot">
+              <span id="progressSpeed"></span>
+              <button class="mini-btn" id="btnPausePrefetch">一時停止</button>
+            </div>
           </div>
           <button class="cta-btn" id="btnPrimary">
             <span class="cta-icon" id="ctaIcon">&#9654;</span>
             <span id="ctaText">プレイ</span>
           </button>
           <div class="locate-row" id="locateRow">
-            インストール済みですか？ <button class="link-btn" id="btnLocateBottom">ゲームの場所を特定</button>
+            <span id="locatePrompt">インストール済みですか？ </span><button class="link-btn" id="btnLocateBottom">ゲームの場所を特定</button>
+            <button class="link-btn hidden" id="btnPlayCurrent">現行版でプレイ</button>
           </div>
         </div>
       </footer>

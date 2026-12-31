@@ -30,38 +30,7 @@ struct FNRHumanRig {
         };
         Side(A,B,D);Side(-A,-B,D);Side(B,D,A);Side(-B,-D,A);Side(D,A,B);Side(-D,-A,B);
     }
-    void EquipModel(int32 Weapon){
-        Held=Weapon;
-        if(Weapon>=0)GunMesh(Weapon);
-        Positions.SetNumUninitialized(Rest.Num());Normals.SetNumUninitialized(Rest.Num());Tangents.SetNum(Rest.Num());
-    }
-    static double Barrel(int Type){return Type==0?18.:Type==1?55.:68.;}
-    void GunMesh(int Type){
-        const C Gunmetal(.05f,.062f,.071f),Blued(.016f,.021f,.03f),Grip(.028f,.027f,.025f),Nickel(.167f,.162f,.157f);
-        Block(Receiver,{0,0,.2},{5.5,3.81,13.1},Grip,{-14,0,0});
-        Block(Receiver,{5.77,0,1.91},{7.9,1.74,.82},Blued);
-        Block(Receiver,{9.41,0,3.56},{1.08,1.48,3.36},Blued);
-        Block(Receiver,{5.15,0,4.3},{.81,.75,3.2},Nickel);
-        const double L=Barrel(Type);
-        Block(Receiver,{Type?6.:5.1,0,6.95},{Type?27.:21.,Type?5.14:3.48,Type?6.52:4.77},Gunmetal);
-        Block(Receiver,{L*.5,0,7.42},{L,2.24,2.24},Blued);
-        Block(Receiver,{L-1.7,0,7.42},{3.5,2.88,2.88},Nickel);
-        Block(Receiver,{L+.11,0,7.42},{.2,1.92,1.92},Blued);
-        Block(Receiver,{L-4.73,0,9.7},{1.24,.86,2.19},Blued);
-        for(double S:{-1.,1.})for(int K=0;K<6;++K)
-            Block(Receiver,{-4.+K*.87,S*(Type?2.58:1.78),7.42},{.42,.17,2.85},Blued,{67,0,0});
-        if(!Type)return;
-        Block(Receiver,{-16.,0,5.62},{22,4.24,5.22},Grip);
-        Block(Receiver,{-26,0,2.8},{4.71,4.42,14.2},Blued);
-        Block(Receiver,{30.54,0,6.61},{24,4.87,5.52},Type==2?C(.16f,.061f,.028f):Grip);
-        for(int I=0;I<12;++I)Block(Receiver,{21.+I*1.65,0,6.76},{.58,5.09,5.97},Gunmetal);
-        if(Type==1){
-            Block(Receiver,{13.64,0,-4.28},{6.43,4.22,18.46},Blued,{12,0,0});
-            Block(Receiver,{3,0,11.26},{14,3.61,1.57},Blued);
-            Block(Receiver,{4,0,13.72},{7.7,4.6,4.63},Gunmetal);
-            Block(Receiver,{.1,0,13.72},{.21,3.4,3.23},C(.026f,.114f,.143f));
-        }else Block(Receiver,{32,0,4.48},{45.,2.13,2.13},Gunmetal);
-    }
+    static double Barrel(int Type){return NRWeaponKit::Muzzle(Type);}
     void Put(int J,V P,FQuat Q=FQuat::Identity){Pose[J]=FTransform(Q,P);}
     void Bone(int J,V A,V B,V Forward,double Length){
         Pose[J]=FTransform(FRotationMatrix::MakeFromZX(B-A,Forward).ToQuat(),A,V(1,1,(B-A).Size()/Length));
@@ -82,10 +51,13 @@ struct FNRHumanRig {
 void ANRCharacter::UpdateHuman(float D){
     PoseClock+=D;PoseDelay-=D;
     const int32 Weapon=Armed()?Gun:-1;
-    const bool Eyes=InFirstPerson();
-    const bool Visible=!IsHidden()&&(!Eyes||Weapon>=0||HandlingDoor());
-    if(Figure->IsVisible()!=Visible)Figure->SetVisibility(Visible);
-    if(HeldObject->IsVisible()!=(Visible&&Weapon>=0))HeldObject->SetVisibility(Visible&&Weapon>=0);
+    const bool Blade=Weapon>=0&&NRAction::Blade(Gun);
+    const bool Eyes=(InFirstPerson()&&!(Blade&&Action.Flow>.42)&&!Action.Follow.Camera())||HasCabinArms();
+    const bool Visible=!IsHidden()&&(!Eyes||Weapon>=0||HandlingDoor()||HasCabinArms());
+    const bool BodyShown=Visible&&Action.Optic<.66;
+    if(Figure->IsVisible()!=BodyShown)Figure->SetVisibility(BodyShown);
+    const bool Show=Visible&&Weapon>=0&&Action.Optic<.78&&!Action.Follow.Camera();
+    if(HeldObject->IsVisible()!=Show)HeldObject->SetVisibility(Show,true);
     if(!Visible){if(IsHidden()&&Body.Bound&&PoseClock>3.f){Body=FNRBodyInstance{};Figure->ClearAllMeshSections();Figure->SetMaterial(0,nullptr);}return;}
     using R=FNRHumanRig;
     using V=FVector;
@@ -95,7 +67,11 @@ void ANRCharacter::UpdateHuman(float D){
     const bool Detail=!bNPCPreview||!Viewer||V::DistSquared(GetActorLocation(),Viewer->GetActorLocation())<
         FMath::Square(Rig&&Rig->Detailed?1670.:1340.);
     if(!Rig||Rig->Held!=Weapon){
-        Rig=MakeShared<R>();Rig->EquipModel(Weapon);
+        Rig=MakeShared<R>();Rig->Held=Weapon;
+        if(Weapon>=0){
+            NRWeaponKit::Assemble(Weapon,HeldObject,SlidePart,MagazinePart);
+            SlidePart->SetVisibility(Show);MagazinePart->SetVisibility(Show);
+        }
     }
     Rig->Detailed=Detail;
     if(bNPCPreview){
@@ -110,14 +86,20 @@ void ANRCharacter::UpdateHuman(float D){
     const double Half=GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     const V Local=GetActorQuat().UnrotateVector(bTransitManaged?StepVelocity:GetVelocity());
     const double Speed=Local.Size2D(),Run=FMath::Clamp((Speed-260.)/300.,0.,1.);
-    const double Gait=FMath::Clamp(Speed/136.,0.,1.)*(1.-Fall)*(1.-SeatBlend);
+    const double Gait=Action.Slash.Active()?0.:FMath::Clamp(Speed/136.,0.,1.)*(1.-Fall)*(1.-SeatBlend);
     HumanPhase=FMath::Fmod(HumanPhase+float(Elapsed*FMath::Clamp(Speed*.043,0.,16.)),float(2*PI));
     const double T=HumanPhase,S=FMath::Sin(T),C=FMath::Cos(T);
     const double Breath=FMath::Sin(GetWorld()->GetTimeSeconds()*2.61+PersonSeed*.38);
     const double Wet=bTransitManaged?0.:SwimWeight,Fast=FMath::Clamp(Speed/152.,0.,1.)*Wet;
     const double Reach=Weapon>=0?Raise:0;
-    const double Reload=Loading>0?FMath::Sin(PI*FMath::Clamp(Loading/NRAction::Guns[Gun].load,0.,1.)):0.;
-    const double Stance=Reach*(1.-Wet);
+    const auto& Sw=Action.Slash;
+    const auto Swing=Blade?NRCombatMotion::Strike(Sw.Frame,Sw.Recover,Sw.Guard,Gun):NRCombatMotion::FPose{};
+    const double Stance=Blade?0.:Reach*(1.-Wet);
+    const auto& Wall=Action.Cover;
+    const double Dip=Wall.Stance*(Wall.Low?48.:15.)*(1.-Wall.Lean*(Wall.Low?1.:.45));
+    const double Peek=Wall.Lean*Wall.Sign*(Wall.Low?8.:29.);
+    const double Kneel=NRTrack::Window(DownTime,0.,.18,.32,.65);
+    const double Flinch=Action.Flinch;
     const double Bob=(1.25+Run)*Gait*(1.-FMath::Cos(2*T))*.5;
     const double H=(1.+.05*(CharHeightPreset-2))*(1.+.01*FaceShape.Genome.X[102]),W=1.+.05*(CharBuildPreset-2);
     // Invert the final height/width pass before solving the world-space hand contact.
@@ -130,29 +112,30 @@ void ANRCharacter::UpdateHuman(float D){
     const double Extend=FMath::SmoothStep(43.,79.,Handle.Size2D())*ContactWeight;
     const double Lower=FMath::SmoothStep(33.,70.,-Half+139.-Handle.Z)*ContactWeight*(1.-SeatBlend);
     const V Follow=Handle.GetSafeNormal2D()*(Extend*8.);
-    const double DryZ=-Half+(89.-Bob-4.*Stance-4.1*Run)*B.Height-41.*SeatBlend-26.*EntryDuck-3.*ContactWeight-6.*Lower;
-    const V Root(EntryDuck*9.+Follow.X,Follow.Y+1.69*S*Gait*(1-Wet)+4.*ContactWeight*(ContactSide?1.:-1.),FMath::Lerp(DryZ,double(WaterOffset)-54.+Fast*38.+2.36*FMath::Cos(2*Stroke),Wet)-Fall*(Half-15.+DryZ));
+    const double DryZ=-Half-Dip-Swing.Low-43.*Kneel+(89.-Bob-4.*Stance-4.1*Run)*B.Height-41.*SeatBlend-26.*EntryDuck-3.*ContactWeight-6.*Lower;
+    const V Root(EntryDuck*9.+Follow.X-.55*Flinch,Follow.Y+Peek*.47+1.69*S*Gait*(1-Wet)+4.*ContactWeight*(ContactSide?1.:-1.),FMath::Lerp(DryZ,double(WaterOffset)-54.+Fast*38.+2.36*FMath::Cos(2*Stroke),Wet)-Fall*(Half-15.+DryZ));
     const FQuat Tilt=FRotator(-10.*Wet-65.*Fast+Fall*85.,0,3.8*Wet*FMath::Cos(Stroke)+Fall*13.).Quaternion();
-    const FQuat Chest=Tilt*FRotator(-2.-Run*9.-Stance*7.+Stagger*13.+.65*Breath+6.*SeatBlend-26.*EntryDuck-9.*ContactWeight-10.*Extend-7.*Lower,
-        -7.*S*Gait*(1.-Stance)-10.*Stance+LookAt*.41,1.7*S*Gait+Fast*19.*FMath::Sin(Stroke)).Quaternion();
-    B.Put(R::Hips,Root,Tilt*FRotator(0,6.*S*Gait,0).Quaternion());B.Put(R::Spine,Root,Chest);
+    const FQuat Chest=Tilt*FRotator(-2.-Run*9.-Stance*7.+Stagger*13.+Swing.Pitch-14.*Kneel-8.*Wall.Stance+.65*Breath+6.*SeatBlend-26.*EntryDuck-9.*ContactWeight-10.*Extend-7.*Lower,
+        -7.*S*Gait*(1.-Stance)-10.*Stance+LookAt*.41+Swing.Twist+Flinch*FMath::Sin(Action.YawDamage)*16.,Peek*.37+1.7*S*Gait+Fast*19.*FMath::Sin(Stroke)).Quaternion();
+    B.Put(R::Hips,Root,Tilt*FRotator(0,6.*S*Gait+Swing.Twist*.42,0).Quaternion());B.Put(R::Spine,Root,Chest);
     B.Pose[R::Spine].SetScale3D({1,B.Width,1});
     const auto Spine=[&](V P){P.Y*=B.Width;return Root+Chest.RotateVector(P);};
     const double Aim=FMath::Clamp(double(FRotator::NormalizeAxis(bNPCPreview?(TargetPoint-GetActorLocation()).Rotation().Pitch:GetControlRotation().Pitch)),-62.,62.);
     const double Sale=bCounterStaff?FMath::Sin(PI*double(ReceiptTime)/1.65):0.;
     B.Put(R::Skull,Spine({1.16,0,64.1})+Tilt.RotateVector({1.5-5.*Fast,0,7.89}),
-        Tilt*FRotator(2.+Fast*52.+Aim*Stance*.72-Sale*14.-19.*ContactWeight-12.*EntryDuck,GuestYaw+LookAt*.92+Fast*42.*FMath::Sin(Stroke)+Stance*5.+(1.-Stance)*Breath*3.1,Fast*18.*FMath::Cos(Stroke)).Quaternion());
+        Tilt*FRotator(2.+Fast*52.+Aim*Stance*.72-Sale*14.-19.*ContactWeight-12.*EntryDuck+Swing.Pitch*.42-21.*Kneel,GuestYaw+Swing.Twist*.23+LookAt*.92+Fast*42.*FMath::Sin(Stroke)+Stance*5.+(1.-Stance)*Breath*3.1,Fast*18.*FMath::Cos(Stroke)).Quaternion());
     auto Solve=[&](V A,V End,V Bend,double L){
         const auto Axis=(End-A).GetSafeNormal();const auto Dir=(Bend-Axis*V::DotProduct(Axis,Bend)).GetSafeNormal();
         return (A+End)*.5+Dir*FMath::Sqrt(FMath::Max(0.,L*L-.25*V::DistSquared(A,End)));
     };
     const V Along=Speed>1.?V(Local.X,Local.Y,0)/Speed:V::ForwardVector;
     const double Drawing=FMath::Clamp(SwapDelay/.22,0.,1.);
-    const double Pitch=Aim*(Eyes?1.:Stance)-(Eyes?14.:32.)*(1.-Stance)+Recoil*3.1-Reload*29.-Drawing*43.;
-    const FQuat Q=FRotator(Pitch,-2.*Stance+17.*Reload,Reload*42.).Quaternion();
-    const V Stock=Spine({2.,14.,45.4});
-    const V Grip=Eyes?HeadViewOffset()+Q.RotateVector({(Gun==0?39.:28.)-Recoil*2.9,14.-Stance*10.,-15.1-5.*Reload-6.*Drawing}):
-        Stock+Q.RotateVector({(Gun==0?45.:30.)-3.*Recoil,-3.,-4.5})+V(0,0,-Reload*8.);
+    const V Stock=Spine({2.,14.,45.4})-Root;
+    const auto Hold=Weapon>=0&&!Blade?NRCombatMotion::Firearm(Gun,Aim,Stance,Recoil,Drawing,Loading,
+        Eyes,HeadViewOffset()-Root,Stock,Wall.Stance*(1.-Wall.Lean),Wall.Sign,Gait*(1.-Stance),Action.Bolt,Action.SinceShot):NRCombatMotion::FHold{};
+    const V SwingOrigin=Sw.Active()?NRCombatMotion::StrikeOrigin(Swing,Half):Root;
+    const V Grip=Blade?SwingOrigin+Swing.Grip:Root+Hold.Grip;
+    const FQuat Q=Blade?Swing.Q:Hold.Q;
     B.Put(R::Receiver,Grip,Q);
     for(int Side=0;Side<2;Side++){
         const int J=R::LThigh+Side*6;const double Sign=Side?1.:-1.,Step=Sign*S,Advance=Sign*C;
@@ -160,6 +143,8 @@ void ANRCharacter::UpdateHuman(float D){
         V Foot=V(1.+Stance*Sign*-10.,Sign*(9.42+Stance*4.9),-Half+8.9)
             +Along*(Step*Gait*(21.+10.*Run))+V(0,0,FMath::Max(0.,Advance)*Gait*(12.+20.*Run));
         if(GetCharacterMovement()->IsFalling())Foot+=V(15.*Sign,0,Sign>0?16.:29.);
+        if(Blade)Foot+=V(-Swing.Stride*Sign*.76,Sign*FMath::Min(13.,Swing.Stride*.42),Swing.Lift*(Side?.39:1.));
+        Foot+=V(Sign*5.*Wall.Stance,Sign*(5.*Wall.Stance+Kneel*4.),0.)+V(-29.*Kneel,0.,0.);
         Foot+=V(Sign>0?41.:-28.,Sign*9.,Sign>0?42.:16.)*GripPose;
         const double Kick=FMath::Sin(Stroke*2.+PI*Side);
         V Paddle=Hip+Tilt.RotateVector({(5.+Kick*10.)*Fast+Wet*Sign*6.,Sign*(4.+4.*Kick),-68.-Fast*7.});
@@ -188,10 +173,18 @@ void ANRCharacter::UpdateHuman(float D){
             Wrist=V(29.+(Side?14.:6.)*Sale+Breath,Sign*(13.+4.*Sale),-Half+103.+Sale*11.);
             Bend=V(-.45,Sign*.78,-1.);
         }
+        V PalmDir=V::ForwardVector;
+        double WeaponWeight=0.;
         if(Weapon>=0){
-            Wrist=Grip+Q.RotateVector(Side?V(-3.81,1.63,-4.83):Gun==0?V(2.14,-4.32,-5.03):V(24.14,-2.21,-.86));
-            if(!Side)Wrist=FMath::Lerp(Wrist,Spine({19.,-9.,9.}),Reload);
-            Bend=V(-.21,.62*Sign,-1.);
+            PalmDir=Blade?(Side?Q.RotateVector({.52,-.53,.67}):FMath::Lerp(V(.83,.47,.28),Q.RotateVector({.52,.53,.67}),Swing.Join).GetSafeNormal()):
+                Side?Q.RotateVector({.63,-Sign*.22,.75}):Hold.LeftDir;
+            const V Target=Blade?(Side?Grip:SwingOrigin+Swing.Free)-PalmDir*7.1:
+                Side?Grip+Q.RotateVector(V(-4.18,1.63,-4.95)):Root+Hold.Left;
+            WeaponWeight=(Blade||Side?1.:Hold.Arm)*(1.-Wet);
+            const auto Rel=Target-ShoulderJoint;
+            ShoulderJoint+=Rel.GetSafeNormal()*FMath::Clamp(Rel.Size()-57.,0.,8.)*WeaponWeight;
+            Wrist=FMath::Lerp(Wrist,Target,WeaponWeight);
+            Bend=Blade?V(-.44,.91*Sign,-.48):V(-.21,.62*Sign,-1.);
         }
         if(GripPose>.01f){
             V Lift=GetActorTransform().InverseTransformPosition(Anchor)-ShoulderJoint;
@@ -218,18 +211,31 @@ void ANRCharacter::UpdateHuman(float D){
             Wrist=FMath::Lerp(Wrist,ShoulderJoint+(Target-ShoulderJoint).GetClampedToMaxSize(61.),double(ContactWeight));
             Bend=FMath::Lerp(Bend,V(-.62,Sign*.87,-.91),double(ContactWeight));
         }
+        const auto& Track=CabinHand[Side];
+        const double ReachCab=DrivingSeat?Track.Weight:0.;
+        if(ReachCab>.001){
+            V Point=GetActorTransform().InverseTransformPosition(Track.Point);
+            Point.Z=(Point.Z+Half)/H-Half;Point.Y/=W;
+            PalmAim=GetActorQuat().UnrotateVector(Track.Dir).GetSafeNormal();
+            const V AimWrist=Point-PalmAim*(Track.Curl<.3?15.2:8.2);
+            const V Delta=AimWrist-ShoulderJoint;
+            ShoulderJoint+=Delta.GetSafeNormal()*FMath::Clamp(Delta.Size()-56.,0.,8.)*ReachCab;
+            Wrist=FMath::Lerp(Wrist,ShoulderJoint+(AimWrist-ShoulderJoint).GetClampedToMaxSize(59.),ReachCab);
+            Bend=FMath::Lerp(Bend,V(-.46,Sign*.75,-1.),ReachCab);
+        }
         const V Elbow=Solve(ShoulderJoint,Wrist,Bend,29.04);
         B.Bone(J+3,ShoulderJoint,Elbow,Chest.GetForwardVector(),30);B.Bone(J+4,Elbow,Wrist,Chest.GetForwardVector(),27);
-        V PalmDir=Weapon>=0?Q.RotateVector({.63,-Sign*.22,.75}):(Wrist-Elbow).GetSafeNormal();
+        PalmDir=FMath::Lerp((Wrist-Elbow).GetSafeNormal(),PalmDir,WeaponWeight).GetSafeNormal();
         if(Holding)PalmDir=FMath::Lerp(PalmDir,PalmAim,double(ContactWeight)).GetSafeNormal();
-        const V Facing=Holding?FMath::Lerp(Chest.GetForwardVector(),V(0,0,-1),double(ContactWeight)):Chest.GetForwardVector();
+        if(ReachCab>.001)PalmDir=FMath::Lerp(PalmDir,PalmAim,ReachCab).GetSafeNormal();
+        const V Facing=ReachCab>.001?FMath::Lerp(Chest.GetForwardVector(),V(.4,-Sign*.35,-1.),ReachCab):Holding?FMath::Lerp(Chest.GetForwardVector(),V(0,0,-1),double(ContactWeight)):Chest.GetForwardVector();
         B.Put(J+5,Wrist,FRotationMatrix::MakeFromZX(PalmDir,Facing).ToQuat());
     }
     // Size changes keep the soles planted and scale both rendered and hit poses.
     
     for(int32 J=0;J<R::Count;J++){
         auto& Frame=B.Pose[J];auto P=Frame.GetLocation();
-        if(Eyes&&J==R::Receiver)continue;
+        if(Eyes&&!Blade&&J==R::Receiver)continue;
         P.Z=(P.Z+Half)*H-Half;P.Y*=W;Frame.SetLocation(P);
         if(J!=R::Receiver){
             FVector Scale=Frame.GetScale3D();
@@ -238,7 +244,15 @@ void ANRCharacter::UpdateHuman(float D){
             Frame.SetScale3D(Scale);
         }
     }
-    if(Weapon>=0)B.Upload(HeldObject);
+    if(Weapon>=0){
+        HeldObject->SetRelativeTransform(B.Pose[R::Receiver]);
+        const double Retract=Gun==NRAction::Baton?FMath::SmoothStep(0.,1.,Drawing):0.;
+        SlidePart->SetRelativeTransform(Retract>0.?FTransform(FQuat::Identity,V(11.*Retract,0.,0.),V(1.-.96*Retract,1.,1.)):Hold.Slide);
+        MagazinePart->SetRelativeTransform(Hold.Feed);
+        const double Phase=LoadProgress()*60.;
+        const bool FeedVisible=Show&&(Gun!=NRAction::Shotgun?(Phase<22.||Phase>27.):(Phase>6.&&Phase<48.));
+        if(FeedVisible!=MagazinePart->IsVisible())MagazinePart->SetVisibility(FeedVisible);
+    }
     FNRBodySettings Style;Style.Face=FaceShape;Style.Player=!bNPCPreview;Style.Near=Detail;
     Style.First=Eyes;Style.Skin=CharSkinPreset;Style.Hair=CharHairPreset;Style.Fabric=CharClothPreset;
     Style.Outfit=OutfitIndex;Style.Uniform=bCounterStaff;Style.Apron=Apron;Style.Wet=WetCloth;
@@ -261,8 +275,13 @@ void ANRCharacter::UpdateHuman(float D){
     }
     E[9]=Inventory.health<=0.?1.f:float(1.-FMath::SmoothStep(.016,.11,FMath::Abs(Lid-.115)));
     Style.Height=H;Style.Width=W;Style.FloorOffset=Half;
-    Style.Curl[ContactSide]=FingerGrip;
+    if(Weapon>=0){Style.Curl[1]=Blade?.96f:.83f;Style.Curl[0]=float(Blade?.22+.7*Swing.Join:Hold.Curl*Hold.Arm);}
+    if(HandlingDoor())Style.Curl[ContactSide]=FingerGrip;
     if(DrivingSeat)for(int32 Side=0;Side<2;++Side)if(!HandlingDoor()||ContactSide!=Side)Style.Curl[Side]=SeatBlend*.72f;
+    if(DrivingSeat)for(int32 Side=0;Side<2;++Side){
+        const auto& Hand=CabinHand[Side];
+        if(Hand.Weight>0.)Style.Curl[Side]=float(FMath::Lerp(double(Style.Curl[Side]),Hand.Curl,Hand.Weight));
+    }
     Style.StandingPose=!HandlingDoor()&&!bTransitManaged&&Style.Player&&!Eyes&&Weapon<0&&Stance<.05&&Wet<.02&&Fall<.05&&GetVelocity().Size()<7.;
     Body.Update(Figure,B.Pose,Style,float(Elapsed));
 }

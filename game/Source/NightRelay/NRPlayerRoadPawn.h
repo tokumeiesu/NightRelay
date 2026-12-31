@@ -29,7 +29,9 @@ public:
     void Park();
     void CycleLighting(){LightSetting=(LightSetting+1)%3;}
     int32 LightingMode()const{return LightSetting;}
-    void CycleWipers(){WiperMode=(WiperMode+1)%3;}
+    void CycleWipers(){bSelectedWipers=true;WiperMode=(WiperMode+1)%3;}
+    void WakeWipers(float Rain){if(!bSelectedWipers)WiperMode=Rain>.7f?2:Rain>.09f?1:0;}
+    double WiperStroke()const{return WiperProgress;}
     int32 WiperSetting()const{return WiperMode;}
     void SetDoorOpen(bool bOpen,bool bPlaySound=true);
     bool HasAccessDoor()const;
@@ -100,7 +102,8 @@ private:
     int32 DriftPuffCursor=0;
     int32 LightSetting=0,WiperMode=0;
     float DoorTarget=0.f,DoorAngle=0.f,DoorCloseAt=0.f;
-    float WiperPhase=0.f;
+    bool bSelectedWipers=false;
+    float WiperPhase=-1.5707963f,WiperProgress=0.f;
     double LastWiperSoundAt=0.,LastHornAt=0.,LastSkidSoundAt=0.,LastSmokeAt=0.;
     TSharedPtr<FNRCarPort> OriginalPort,TouringPort;
     FNRCarPort* CurrentPort()const;

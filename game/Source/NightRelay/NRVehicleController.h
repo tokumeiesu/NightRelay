@@ -78,6 +78,9 @@ private:
     TSharedPtr<FNRDriverEntry> Entry;
     TSharedPtr<NRPanel::FVehicleOverlay> ExternalPort;
     bool BeginDriverMove(ANRCharacter* C,APawn* Vehicle,bool Leaving);
+    bool bBeforeDrive=false,bEntryEyes=true,bSeatWrap=false,bTrackedControls=false;
+    void BoardView(APawn* V,const FVector& Eye,double Frame,float D,bool Bus);
+    void ClearBoardView();
     void StepDriverMove(float Dt);
     bool DriverMoveView(FMinimalViewInfo& Out)const;
     void CancelDriverMove();

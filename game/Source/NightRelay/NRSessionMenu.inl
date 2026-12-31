@@ -121,7 +121,8 @@ void ANRHUD::SessionKey(FKey Key,bool Repeated){
         }else if(P.X>=L.X&&P.X<=L.X+176.&&P.Y>L.Y+L.Height-56.&&P.Y<L.Y+L.Height+4.)GameMenu();
         return;
     }
-    if(Menu.Screen==NRSession::Page::Root&&(Key==EKeys::M||Key==EKeys::Tab)){
+    if(Menu.Screen==NRSession::Page::Root&&(Key==EKeys::M||Key==EKeys::Tab||Key==EKeys::I)){
+        if(Key==EKeys::Tab&&Cast<ANRCharacter>(GetOwningPawn())){CloseSession();ToggleEquipment();return;}
         Menu.Row=Key==EKeys::M?1:3;SessionSelect();
     }
 }
@@ -148,7 +149,7 @@ void ANRHUD::SessionSelect(int32 Direction){
             case 0:CloseSession();return;
             case 1:CloseSession();ToggleMap();return;
             case 2:OpenRecord();return;
-            case 3:if(Walking){CloseSession();ToggleEquipment();}else Menu.Note(TEXT("降車してから装備を変更できます"));return;
+            case 3:if(Walking){CloseSession();ToggleInventory();}else Menu.Note(TEXT("降車してから装備を変更できます"));return;
             case 4:Menu.Choose(Page::Home);return;
             case 5:Menu.Choose(Page::Archive);return;
             case 6:Menu.Choose(Page::Settings);return;

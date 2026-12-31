@@ -50,7 +50,7 @@ export function ensureMeasuredPlugin(root,e,earth,log,{host=process.platform,exe
 export function isMassBuildFailure(text){
  return text.split(/\r?\n/).some(l=>/\berror\s+C\d+|\bfatal error\b|\bERROR:|\bError:/i.test(l)&&(/(?:[\\/]NRMassTraffic[\\/]|[\\/]NRMassTraffic[^\\/]*\.(?:cpp|h)\(|['"](?:MassEntity|MassCommon|MassSimulation|MassMovement|MassCrowd|MassTraffic|NRMassTraffic)[^'"]*\.h['"])/i.test(l)||/\b(?:plugin|module)\s+['"]?(?:NRMassTraffic|MassEntity|MassSimulation|MassMovement|MassCrowd|MassTraffic)\b/i.test(l)));
 }
-const materialNames=['M_Surface','M_NRFinish','M_NRCityHardware','M_NRShopSurface','M_NRWindowGlass','M_NRMirror',
+const materialNames=['M_Surface','M_NRFinish','M_NRActionLight','M_NRCityHardware','M_NRShopSurface','M_NRWindowGlass','M_NRMirror',
  'M_NRJapanSigns','T_NRJapanSigns','M_NRJapanGuides','T_NRJapanGuides',
  'MPC_NRWeather','M_NRRain','M_NRLiving','M_NRStudio','M_NRStudioWire','M_NRStudioGlass','M_NRPortrait','M_NRSignal','M_NREnamel','M_NRTransitGlass','M_NRWalkSurface','T_NRWalkSurface','M_NRUnderstory',
  'M_NRPolyhouse','M_NRSolarGlass','T_NRSolarSurface','M_NRMappedFacade','M_NRCladding','M_NRGlazing','M_NRRoof','M_NRSign','M_NRStreetKit','M_NRMeshFence','T_NRSignAtlas','M_Water','M_Facade','T_White','T_Facade','T_Asphalt','T_NRAggregate','M_NRAsphalt','M_Road','M_Marking','M_Walk','M_Bark','M_Leaf','M_Grass','M_WindowDetail','M_DoorDetail'].map(n=>n+'.uasset');

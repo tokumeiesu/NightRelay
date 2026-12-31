@@ -180,6 +180,8 @@ bool ANRVehicleController::AdoptVisitQAVehicle(APawn* NewCar){
     SetViewTarget(NewCar);return true;
 }
 #endif
+#include "NRActionTracks.h"
+#include "NRWeather.h"
 #include "NRDriverEntry.inl"
 void ANRVehicleController::InteractVehicle(){
     if(Entry||MapOpen()||!HasAuthority())return;
@@ -216,7 +218,7 @@ void ANRVehicleController::Drive(float Value){CraftForward=FMath::Clamp(Value,-1
 void ANRVehicleController::Steer(float Value){CraftRight=FMath::Clamp(Value,-1.f,1.f);}
 void ANRVehicleController::VehiclePedals(float Value){PedalAxis=FMath::Clamp(Value,-1.f,1.f);}
 void ANRVehicleController::PrepareForPanel(){
-    if(auto* Pilot=GameplayCharacter())Pilot->ReleaseControls();
+    if(auto* Pilot=GameplayCharacter())Pilot->StopForPanel();
     if(PlayerInput)PlayerInput->FlushPressedKeys();
     CraftForward=CraftRight=CraftPitch=CraftYaw=PedalAxis=0.f;
     HandbrakeOff();
@@ -235,6 +237,11 @@ bool ANRVehicleController::InputKey(const FInputKeyEventArgs& P){
         }
         if(H->IsEquipmentOpen()&&(P.Event==IE_Pressed||P.Event==IE_Repeat||P.Event==IE_DoubleClick)&&
            H->LoadoutKey(P.Key,P.Event!=IE_Pressed))return true;
+        if(!H->IsEquipmentOpen()&&!H->IsMapOpen()&&(P.Key==EKeys::I||P.Key==EKeys::Gamepad_DPad_Down)
+           &&Cast<ANRCharacter>(GetPawn())&&!Entry.IsValid()){
+            if(P.Event==IE_Pressed)H->ToggleInventory();
+            return true;
+        }
         if(H->IsMapOpen()&&(P.Event==IE_Pressed||P.Event==IE_Repeat||P.Event==IE_DoubleClick)&&
            H->PlaceKey(P.Key,P.Event!=IE_Pressed))return true;
         if(P.Key==EKeys::Z&&!H->IsMapOpen()&&!H->IsEquipmentOpen()){
@@ -355,6 +362,7 @@ ANRCharacter* ANRVehicleController::ReleaseForTravel(){
             Engine->SetThrottleInput(0.f);Engine->SetBrakeInput(1.f);Engine->SetHandbrakeInput(true);
         }
 #endif
+    if(bTrackedControls){ClearBoardView();bFirstView=bBeforeDrive;Pilot->SetFirstView(bFirstView);}
     Driver=nullptr;bReverse=false;bHandbrake=false;
     Pilot->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
     SetViewTarget(Pilot);
@@ -490,6 +498,7 @@ bool ANRVehicleController::WriteProfileCheckpoint(const TCHAR* Kind,bool AllowFa
 #define NR_SAVE_FIELD(x) O->SetNumberField(TEXT(#x),S.x)
     NR_SAVE_FIELD(lat);NR_SAVE_FIELD(lon);NR_SAVE_FIELD(yaw);NR_SAVE_FIELD(elevation);NR_SAVE_FIELD(health);NR_SAVE_FIELD(heat);NR_SAVE_FIELD(medkits);NR_SAVE_FIELD(slot);NR_SAVE_FIELD(ammo);NR_SAVE_FIELD(reserve);NR_SAVE_FIELD(outfit);
     NR_SAVE_FIELD(weapon);NR_SAVE_FIELD(rifle);NR_SAVE_FIELD(rifleStock);NR_SAVE_FIELD(shells);NR_SAVE_FIELD(shellStock);
+    NR_SAVE_FIELD(precision);NR_SAVE_FIELD(precisionStock);NR_SAVE_FIELD(combatXP);
 #undef NR_SAVE_FIELD
     O->SetStringField(TEXT("savedAt"),FDateTime::UtcNow().ToIso8601());
     O->SetStringField(TEXT("reason"),Kind);
@@ -538,6 +547,12 @@ void ANRVehicleController::LoadGameState(){auto* C=Cast<ANRCharacter>(GetPawn())
 NR_READ_DOUBLE(lat);NR_READ_DOUBLE(lon);NR_READ_DOUBLE(yaw);NR_READ_DOUBLE(elevation);NR_READ_DOUBLE(health);NR_READ_DOUBLE(heat);NR_READ_INT(medkits);NR_READ_INT(slot);NR_READ_INT(ammo);NR_READ_INT(reserve);NR_READ_INT(outfit);
 if(O->HasField(TEXT("weapon"))){
     NR_READ_INT(weapon);NR_READ_INT(rifle);NR_READ_INT(rifleStock);NR_READ_INT(shells);NR_READ_INT(shellStock);
+    if(O->HasField(TEXT("precision"))){NR_READ_INT(precision);NR_READ_INT(precisionStock);}
+    if(O->HasField(TEXT("combatXP"))){
+        double Points=0.;
+        if(!O->TryGetNumberField(TEXT("combatXP"),Points)||!FMath::IsFinite(Points)||Points<0.||Points>99999999.||Points!=std::floor(Points))return;
+        S.combatXP=int32(Points);
+    }
 }
 #undef NR_READ_INT
 #undef NR_READ_DOUBLE

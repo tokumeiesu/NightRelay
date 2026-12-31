@@ -641,6 +641,19 @@ def vehicle_finishes(white):
             lib.recompile_material(mat)
         if not unreal.EditorAssetLibrary.save_loaded_asset(mat,False):
             raise RuntimeError('Cannot save surface finish')
+    # Depth-tested ribbons. Vary the light by particle age, without a
+    # full-screen overlay or an emissive tint on the entire weapon.
+    m=fresh('M_NRActionLight')
+    m.set_editor_property('blend_mode',unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property('shading_model',unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property('two_sided',True)
+    ink=make(m,unreal.MaterialExpressionVertexColor,-580,-80)
+    flare=make(m,unreal.MaterialExpressionMultiply,-260,-150)
+    flare.set_editor_property('const_b',5.6)
+    wire(lib,ink,flare,'A',0,2)
+    if not lib.connect_material_property(flare,'',prop.MP_EMISSIVE_COLOR) or not lib.connect_material_property(ink,'A',prop.MP_OPACITY):
+        wiring_error('Action ribbon energy and fade')
+    save(m)
     m=fresh('M_NRFinish')
     tint=make(m,unreal.MaterialExpressionVertexColor,-870,-240)
     coords=make(m,unreal.MaterialExpressionTextureCoordinate,-870,-470)

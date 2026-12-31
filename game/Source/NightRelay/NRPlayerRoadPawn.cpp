@@ -347,7 +347,6 @@ void ANRPlayerRoadPawn::UpdateArticulation(double Dt){
     if(SteerPivot){
         SteerPivot->SetRelativeRotation(FRotator(0.f,0.f,float(State.steer*135.)));
     }
-    const float TargetWiperAngle=(WiperMode==0)?0.f:((FMath::Sin(WiperPhase)*.5f+.5f)*72.f);
     if(WiperMode>0){
         const float PrevSin=FMath::Sin(WiperPhase);
         WiperPhase+=float(Dt)*(WiperMode==2?5.8f:3.1f);
@@ -357,8 +356,10 @@ void ANRPlayerRoadPawn::UpdateArticulation(double Dt){
             NRAudio::PlayWiperSweep(this,GetWorld(),GetActorLocation());
         }
     }else{
-        WiperPhase=FMath::FInterpTo(WiperPhase,0.f,float(Dt),6.f);
+        WiperPhase=-1.5707963f;
     }
+    WiperProgress=WiperMode?(.5f+.5f*FMath::Sin(WiperPhase)):FMath::FInterpTo(WiperProgress,0.f,float(Dt),7.f);
+    const float TargetWiperAngle=WiperProgress*72.f;
     if(WiperPivotL)WiperPivotL->SetRelativeRotation(FRotator(0.f,0.f,TargetWiperAngle));
     if(WiperPivotR)WiperPivotR->SetRelativeRotation(FRotator(0.f,0.f,TargetWiperAngle));
     UpdateHeadlamps();

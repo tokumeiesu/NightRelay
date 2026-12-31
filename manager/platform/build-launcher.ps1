@@ -25,7 +25,9 @@ $argsList = @(
   "/r:$wfDll",
   '/r:System.Web.Extensions.dll',
   '/r:System.Windows.Forms.dll',
-  '/r:System.Drawing.dll'
+  '/r:System.Drawing.dll',
+  '/r:System.IO.Compression.dll',
+  '/r:System.IO.Compression.FileSystem.dll'
 )
 if (Test-Path -LiteralPath $ico) { $argsList += "/win32icon:$ico" }
 $argsList += $src
@@ -38,4 +40,12 @@ if (Test-Path -LiteralPath $ico) { Copy-Item $ico $OutDir -Force }
 $uiDst = Join-Path $OutDir 'ui'
 if (Test-Path -LiteralPath $uiDst) { Remove-Item $uiDst -Recurse -Force }
 Copy-Item $uiSrc $uiDst -Recurse -Force
+$regionsJson = Join-Path $SourceRoot 'game\tools\open-regions.json'
+if (Test-Path -LiteralPath $regionsJson) {
+  Copy-Item -LiteralPath $regionsJson -Destination (Join-Path $uiDst 'open-regions.json') -Force
+}
+foreach ($doc in @('LICENSE','THIRD_PARTY_NOTICES.txt','PRIVACY.md')) {
+  $docPath = Join-Path $SourceRoot "manager\release\$doc"
+  if (Test-Path -LiteralPath $docPath) { Copy-Item -LiteralPath $docPath -Destination (Join-Path $OutDir $doc) -Force }
+}
 Write-Output ("LAUNCHER_BUILT=" + $outExe)

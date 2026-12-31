@@ -3,13 +3,25 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    version: "0.3.494",
+    version: "0.3.498",
+    launcherVersion: "0.3.498",
+    installedGameVersion: "",
     storeMode: "standalone",
     storeManaged: false,
     installDir: "",
     driveKind: "SSD",
     freeDiskBytes: 0,
     gameExists: false,
+    toolsReady: false,
+    updateStatus: "checking",
+    updateError: "",
+    remoteGame: null,
+    remoteLauncher: null,
+    gameUpdateAvailable: false,
+    launcherUpdateAvailable: false,
+    downloadRunning: false,
+    downloadKind: "",
+    partialDownload: "",
     quality: "medium",
     keepRaw: false,
     cacheCapGb: 16,
@@ -34,6 +46,11 @@
     if (mb >= 1024) return (mb / 1024).toFixed(2) + " GB";
     return Math.round(mb) + " MB";
   }
+  function fmtSpeed(bps) {
+    if (!Number.isFinite(bps) || bps <= 0) return "";
+    if (bps >= 1024 ** 2) return (bps / 1024 ** 2).toFixed(1) + " MB/s";
+    return (bps / 1024).toFixed(0) + " KB/s";
+  }
 
   let toastTimer = null;
   function toast(text) {
@@ -41,7 +58,7 @@
     el.textContent = text;
     el.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 3600);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 4000);
   }
 
   function filteredRegions() {
@@ -60,9 +77,21 @@
 
   function renderMain() {
     $("storeBadge").textContent = state.storeMode.toUpperCase();
-    $("btnVersionPill").textContent = `v${state.version} バージョン情報`;
+    const verLabel = state.gameExists && state.installedGameVersion
+      ? `v${state.installedGameVersion} バージョン情報`
+      : `Launcher v${state.launcherVersion}`;
+    $("btnVersionPill").textContent = verLabel;
+
     const qLabel = state.quality === "lite" ? "軽量 NRB1" : state.quality === "high" ? "高精細 1024px" : "標準 512px";
     $("qualityPill").textContent = `${qLabel} / ${state.keepRaw ? "生データ保持" : "生データ自動削除"}`;
+
+    const lBtn = $("btnLauncherUpdate");
+    if (!state.storeManaged && state.launcherUpdateAvailable && state.remoteLauncher) {
+      lBtn.textContent = `ランチャーを更新 (v${state.remoteLauncher.version})`;
+      lBtn.classList.remove("hidden");
+    } else {
+      lBtn.classList.add("hidden");
+    }
 
     const st = state.stats || {};
     const kept = (st.modelsBytes || 0) + (st.tilesBytes || 0) + (st.reliefBytes || 0);
@@ -72,14 +101,81 @@
     $("statRegions").textContent = `${installedCount} 地域`;
     $("patchRevText").textContent = `Patch: ${st.patchRevision || "base"}`;
 
-    $("ctaText").textContent = state.gameExists ? "プレイ" : "ゲームの場所を指定";
+    const relEl = $("statRelease");
+    if (state.storeManaged) {
+      relEl.textContent = `${state.storeMode.toUpperCase()} 管理`;
+    } else if (state.updateStatus === "checking") {
+      relEl.textContent = "GitHub 更新確認中...";
+    } else if (state.updateStatus === "offline") {
+      relEl.textContent = "オフライン";
+    } else if (state.updateStatus === "none") {
+      relEl.textContent = "公開待ち";
+    } else if (state.gameUpdateAvailable && state.remoteGame) {
+      relEl.textContent = `更新あり: v${state.installedGameVersion || "?"} → v${state.remoteGame.version}`;
+      relEl.style.color = "var(--gold)";
+    } else if (!state.gameExists && state.remoteGame) {
+      relEl.textContent = `最新: v${state.remoteGame.version} (${fmtBytes(state.remoteGame.size)})`;
+      relEl.style.color = "var(--cyan)";
+    } else if (state.remoteGame) {
+      relEl.textContent = `最新 (v${state.remoteGame.version})`;
+      relEl.style.color = "var(--cyan)";
+    } else {
+      relEl.textContent = "確認済み";
+    }
+    if (!state.gameUpdateAvailable && (state.updateStatus === "offline" || state.updateStatus === "checking" || state.updateStatus === "none" || state.storeManaged)) {
+      relEl.style.color = "";
+    }
+
+    const cta = $("btnPrimary");
+    const ctaText = $("ctaText");
+    const ctaIcon = $("ctaIcon");
+    const playCur = $("btnPlayCurrent");
+    const locatePrompt = $("locatePrompt");
+    const locateBtn = $("btnLocateBottom");
+
+    cta.disabled = false;
+    playCur.classList.add("hidden");
+    locatePrompt.classList.remove("hidden");
+    locateBtn.classList.remove("hidden");
+
+    if (state.downloadRunning) {
+      cta.disabled = true;
+      ctaIcon.innerHTML = "&#8987;";
+      ctaText.textContent = state.downloadKind === "launcher" ? "ランチャー更新中" : "ダウンロード中";
+      locatePrompt.classList.add("hidden");
+      locateBtn.classList.add("hidden");
+    } else if (!state.storeManaged && !state.gameExists) {
+      if (state.remoteGame) {
+        ctaIcon.innerHTML = "&#8595;";
+        ctaText.textContent = state.partialDownload ? "再開" : "ダウンロード";
+      } else {
+        ctaIcon.innerHTML = "&#128194;";
+        ctaText.textContent = "ゲームの場所を指定";
+      }
+      locatePrompt.textContent = state.partialDownload ? `${state.partialDownload} · ` : "インストール済みですか？ ";
+    } else if (!state.storeManaged && state.gameExists && state.gameUpdateAvailable && state.remoteGame) {
+      ctaIcon.innerHTML = "&#8635;";
+      ctaText.textContent = `更新する (v${state.remoteGame.version})`;
+      locatePrompt.classList.add("hidden");
+      locateBtn.classList.add("hidden");
+      playCur.classList.remove("hidden");
+    } else if (state.gameExists) {
+      ctaIcon.innerHTML = "&#9654;";
+      ctaText.textContent = "プレイ";
+      locatePrompt.textContent = "インストール済みですか？ ";
+    } else {
+      ctaIcon.innerHTML = "&#128194;";
+      ctaText.textContent = "ゲームの場所を指定";
+    }
+
     $("locateRow").classList.toggle("hidden", state.storeManaged);
     $("modalLocateWrap").classList.toggle("hidden", state.storeManaged);
     $("shortcutsRow").classList.toggle("hidden", state.storeManaged);
-    $("btnChangeDir").disabled = state.storeManaged;
+    $("btnChangeDir").disabled = state.storeManaged || state.downloadRunning;
     $("btnChangeDir").textContent = state.storeManaged ? "ストア管理" : "変更";
 
-    $("progressWrap").classList.toggle("hidden", !state.prefetchRunning);
+    $("progressWrap").classList.toggle("hidden", !(state.prefetchRunning || state.downloadRunning));
+    $("btnPausePrefetch").textContent = state.downloadRunning ? "一時停止" : "一時停止";
   }
 
   function renderSubChips() {
@@ -170,6 +266,15 @@
       else b.textContent = `すべて（${jpCount + wCount}）`;
     });
 
+    const startBtn = $("btnStartPrefetch");
+    if (!state.gameExists && !state.storeManaged && state.remoteGame) {
+      startBtn.textContent = `本体をDL (${fmtBytes(state.remoteGame.size)})`;
+    } else if (state.gameUpdateAvailable && state.remoteGame) {
+      startBtn.textContent = `ゲームを更新 (v${state.remoteGame.version})`;
+    } else {
+      startBtn.textContent = "事前ダウンロード開始";
+    }
+
     renderSubChips();
     renderRegionGrid();
     requestEstimate();
@@ -221,18 +326,44 @@
   $("btnChangeDir").addEventListener("click", () => send({ type: "browseInstallDir" }));
   $("btnLocateBottom").addEventListener("click", () => send({ type: "locateGame" }));
   $("btnLocateModal").addEventListener("click", () => send({ type: "locateGame" }));
-  $("btnCheckUpdates").addEventListener("click", () => { toast("パッチと地域更新を確認しています..."); send({ type: "checkUpdates" }); });
+  $("btnPlayCurrent").addEventListener("click", () => send({ type: "launchGame" }));
+  $("btnLauncherUpdate").addEventListener("click", () => {
+    toast("ランチャー更新をダウンロードしています...");
+    send({ type: "updateLauncher" });
+  });
+  $("btnCheckUpdates").addEventListener("click", () => {
+    toast("GitHub リリースと地域パッチを確認しています...");
+    send({ type: "checkUpdates" });
+  });
   $("btnPrune").addEventListener("click", () => { toast("キャッシュの軽量化整理を実行中..."); send({ type: "pruneCache" }); });
   $("btnOpenWorld").addEventListener("click", () => send({ type: "openFolder", target: "world" }));
   $("btnOpenLogs").addEventListener("click", () => send({ type: "openFolder", target: "logs" }));
-  $("btnPausePrefetch").addEventListener("click", () => send({ type: "pausePrefetch" }));
-  $("btnVersionPill").addEventListener("click", () => toast(`Night Relay v${state.version} (${state.storeMode}) / NRB2標準・無登録無料データ`));
+  $("btnPausePrefetch").addEventListener("click", () => {
+    if (state.downloadRunning) send({ type: "cancelDownload" });
+    else send({ type: "pausePrefetch" });
+  });
+  $("btnVersionPill").addEventListener("click", () => {
+    const g = state.installedGameVersion ? `Game v${state.installedGameVersion}` : "Game 未導入";
+    toast(`Night Relay (${g} / Launcher v${state.launcherVersion} / ${state.storeMode})`);
+  });
   document.querySelectorAll("[data-url]").forEach((el) => {
     el.addEventListener("click", () => send({ type: "openUrl", url: el.dataset.url }));
   });
   $("btnPrimary").addEventListener("click", () => {
-    if (state.gameExists) send({ type: "launchGame" });
-    else send({ type: "locateGame" });
+    if (state.downloadRunning) return;
+    if (!state.storeManaged && !state.gameExists) {
+      if (state.remoteGame) {
+        send({ type: "downloadGame", ...collectSettings() });
+      } else {
+        send({ type: "locateGame" });
+      }
+    } else if (!state.storeManaged && state.gameExists && state.gameUpdateAvailable && state.remoteGame) {
+      send({ type: "downloadGame", ...collectSettings() });
+    } else if (state.gameExists) {
+      send({ type: "launchGame" });
+    } else {
+      send({ type: "locateGame" });
+    }
   });
 
   document.querySelectorAll("#catTabs .cat-tab").forEach((b) => {
@@ -283,6 +414,18 @@
     toast("軽量化・キャッシュ設定を保存しました");
   });
   $("btnStartPrefetch").addEventListener("click", () => {
+    if (!state.gameExists && !state.storeManaged && state.remoteGame) {
+      send({ type: "downloadGame", ...collectSettings() });
+      closeModal();
+      toast(`Night Relay v${state.remoteGame.version} のダウンロードを開始しました`);
+      return;
+    }
+    if (state.gameUpdateAvailable && state.remoteGame) {
+      send({ type: "downloadGame", ...collectSettings() });
+      closeModal();
+      toast(`Night Relay v${state.remoteGame.version} への更新を開始しました`);
+      return;
+    }
     if (!state.selectedRegions.length) {
       toast("先に県または国にチェックを入れてください");
       return;
@@ -302,21 +445,29 @@
       $("estDown").textContent = fmtMB(msg.data.downloadMB);
       $("estKept").textContent = fmtMB(msg.data.finalKeptMB);
       if (msg.data.freeDiskBytes) $("estFree").textContent = fmtBytes(msg.data.freeDiskBytes);
+    } else if (msg.type === "downloadEvent") {
+      $("progressWrap").classList.remove("hidden");
+      const pct = Number(msg.percent || 0);
+      $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
+      $("progressPct").textContent = `${pct.toFixed(0)}%`;
+      $("progressLabel").textContent = msg.message || "処理中...";
+      $("progressSpeed").textContent = msg.phase === "downloading" ? fmtSpeed(msg.speedBps) : "";
     } else if (msg.type === "prefetchStarted") {
       state.prefetchRunning = true;
       $("progressWrap").classList.remove("hidden");
+      $("progressSpeed").textContent = "";
     } else if (msg.type === "prefetchEvent") {
       const pct = Number(msg.percent || 0);
       $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
       $("progressPct").textContent = `${pct.toFixed(0)}%`;
       $("progressLabel").textContent = msg.message || "取得中...";
+      $("progressSpeed").textContent = "";
       if (msg.phase === "done" || msg.phase === "paused") {
         state.prefetchRunning = false;
         toast(msg.message || "完了しました");
       }
     } else if (msg.type === "updatesResult" && msg.data) {
       $("patchRevText").textContent = `Patch: ${msg.data.patchRevision || "base"}`;
-      toast(`パッチ確認完了 (Rev: ${msg.data.patchRevision || "base"} / 導入地域 ${msg.data.installedRegionCount || 0})`);
     } else if (msg.type === "pruneResult") {
       toast("キャッシュ整理を実行しました");
     } else if (msg.type === "toast" || msg.type === "error") {
@@ -325,5 +476,10 @@
   });
 
   window.__nrOpenTab = (cat) => openModal(cat);
+  window.__nrMockState = (patch) => {
+    Object.assign(state, patch);
+    renderMain();
+    if (!$("modalBackdrop").classList.contains("hidden")) renderModal();
+  };
   send({ type: "uiReady" });
 })();

@@ -36,9 +36,11 @@ export function planStandaloneBundle(root, versionDir) {
   const livingSrc = path.join(root, 'Data', 'World', 'living-479');
   const openLibsSrc = path.join(root, 'SDK', 'OpenEarth479', 'python');
 
+  const hasShippingBin = fs.existsSync(path.join(runtimeDir, 'NightRelay', 'Binaries', 'Win64', 'NightRelay-Win64-Shipping.exe'));
   const runtimeFiles = walkFiles(runtimeDir, {
     skipDir: (rel) => /^(?:NightRelay\/Saved|Saved)(?:\/|$)/i.test(rel),
-    skipFile: (rel, name) => EXCLUDED_RUNTIME_FILE.test(name) || /^nightrelay-build\.json$/i.test(name),
+    skipFile: (rel, name) => EXCLUDED_RUNTIME_FILE.test(name) || /^nightrelay-build\.json$/i.test(name) ||
+      (hasShippingBin && /^NightRelay\/Binaries\/Win64\/NightRelay\.exe$/i.test(rel)),
   });
   const toolFiles = walkFiles(toolsSrc, {
     skipDir: (_rel, name) => EXCLUDED_TOOL_DIRS.has(name),

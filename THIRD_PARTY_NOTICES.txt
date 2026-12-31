@@ -15,11 +15,12 @@ NIGHT RELAY — THIRD-PARTY NOTICES
   pyarrow, overturemaps, certifi) — Respective BSD / MIT / Apache-2.0 / MPL-2.0 / ISC licenses.
 - FreeType — The FreeType Project License (FTL).
 
-3. Bundled Character / Foliage Assets
+3. Bundled Character / Foliage / Transit Assets
 - Microsoft Rocketbox Avatar Library (MIT License, Microsoft Corporation)
 - Google GNM / Living Assets (Apache License 2.0) — plus Salvador Medina MIT tongue notice
 - Poly Haven Foliage (CC0 1.0 Universal)
 - MPFB / MakeHuman Assets (CC0 1.0 Universal)
+- Transperth A Series train model — Created by Jotrain (www.jotrain.com.au), Creative Commons Attribution 4.0 (CC BY 4.0) https://creativecommons.org/licenses/by/4.0/
 
 4. Open Geographic Data Sources (Downloaded directly by user clients at runtime; NOT re-hosted)
 - PLATEAU / MLIT Japan (CC BY 4.0 / Japan Open Data) — https://www.mlit.go.jp/plateau/open-data/

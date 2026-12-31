@@ -1,0 +1,4 @@
+#include "../Source/NightRelay/NRFlightMath.h"
+#include <cassert>
+#include <iostream>
+int main(){using namespace NRFlight;Airframe a;State s;auto rest=Forces(a,s,{1,0,0},{0,0,1},{},0,1.225);assert(rest.valid&&rest.lift==0&&rest.acceleration.z< -9.8);s.velocity={60,0,0};auto cruise=Forces(a,s,{1,0,.1},{-.1,0,1},{},.6,1.225);assert(cruise.valid&&!cruise.stalled&&cruise.lift>0&&cruise.drag>0);auto stalled=Forces(a,s,{.7,0,.7},{-.7,0,.7},{},.6,1.225);assert(stalled.stalled);auto headwind=Forces(a,s,{1,0,0},{0,0,1},{-10,0,0},0,1.225);assert(headwind.airspeed>cruise.airspeed);for(int i=0;i<100;i++)assert(Step(s,Forces(a,s,{1,0,.1},{-.1,0,1},{},.6,1.225),.02));assert(s.position.x>0&&Finite(s.position));assert(!Step(s,cruise,.2));assert(!Forces(a,s,{0,0,0},{0,0,1},{},0,1.225).valid);std::cout<<"PASS SI flight lift/drag/thrust/gravity/stall/wind/fixed timestep\n";}

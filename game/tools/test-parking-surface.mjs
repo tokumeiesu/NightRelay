@@ -1,0 +1,26 @@
+import {strict as assert} from 'node:assert';
+import {parkingPaint} from './parking-paint.mjs';
+import {parkingCourt} from './parking-surface.mjs';
+const ring=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]];
+const lot=[[0,0],[52,0],[52,43],[22,43],[22,18],[0,18],[0,0]];
+const island=ring(36,20,4,5);
+const area=p=>Math.abs(p.reduce((s,[x,y],i)=>{const [a,b]=p[(i+1)%p.length];return s+.5*(x*b-y*a);},0));
+const sample=parkingCourt('lot',[lot,island],[{road:true,a:[12,-6],b:[12,14],pad:3.5}],p=>p,()=>true);
+const surface=sample.filter(q=>q.use==='parking-surface');
+assert.equal(surface.reduce((a,r)=>a+area(r.shape),0),area(lot)-area(island));
+assert(sample.some(r=>r.use==='parking-island'));
+assert(sample.some(r=>r.use==='parking-kerb'));
+for(const {shape:[a,b]} of sample.filter(q=>q.use==='parking-kerb'))if(a[1]===0&&b[1]===0)assert(a[0]>15.5||b[0]<8.5);
+const geo=p=>p.map(v=>v/111195);
+const polygon=(id,r,props={})=>({id,geometry:{type:'Polygon',coordinates:[r.map(geo)]},properties:{amenity:'parking',...props}});
+const doc=[polygon('w1',ring(30,30,165,115)),polygon('w2',ring(220,0,28,15),{location:'underground'}),
+ polygon('w3',ring(256,40,32,22),{parking:'multi-storey'}),polygon('w4',ring(300,41,11.5,5.8)),polygon('w5',ring(280,200,2.5,5),{amenity:'parking_space'})];
+const rows=parkingPaint(doc,[0,0,.004,.004]);
+assert(rows.some(r=>r.use==='parking-surface'));
+assert(rows.every(q=>!q.id.startsWith('osm:w2')&&!q.id.startsWith('osm:w3')));
+assert(rows.filter(r=>r.id.startsWith('osm:w1')&&r.bays>0).reduce((s,r)=>s+r.bays,0)>600);
+assert(rows.some(r=>r.id.startsWith('osm:w4')&&r.bays===4));
+assert(rows.some(r=>r.id.startsWith('osm:w5')&&r.observed));
+assert.equal(new Set(rows.map(q=>q.id)).size,rows.length);
+assert.deepEqual(rows,parkingPaint(doc,[0,0,.004,.004]));
+console.log('PASS concavity, island, driveway openings, measured bays, large and small surface parking, deck exclusions');

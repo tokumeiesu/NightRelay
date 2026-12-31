@@ -1,0 +1,290 @@
+// Drive the body and door from the same normalized stroke. World travel and
+// movement input are locked only while the controller is stepping through it.
+struct FNRDriverEntry {
+    TWeakObjectPtr<ANRCharacter> Pilot;
+    TWeakObjectPtr<APawn> Vehicle;
+    TWeakObjectPtr<ANRPlayerRoadPawn> Road;
+    TWeakObjectPtr<USceneComponent> Custom;
+    TSharedPtr<NRPanel::FVehicleOverlay> Overlay;
+    double Stroke=110.;
+    FTransform Closed=FTransform::Identity;
+    FVector Original=FVector::ZeroVector,Landing=FVector::ZeroVector;
+    FVector Seat=FVector::ZeroVector,ClosedGrip=FVector::ZeroVector,CustomAxis=FVector::ZeroVector;
+    TArray<FVector> Route;TArray<double> Distance;
+    double Clock=0.,Walk=0.,Yaw=0.,Clearance=252.,Height=0.;
+    bool Out=false,Slider=false,Unlatched=false,LatchSound=false;
+    FTransform Frame()const{return Road.IsValid()?Road->CabinFrame():Vehicle->GetActorTransform();}
+    FVector Grip(double Open,bool Inside=false,double Pull=0.)const{
+        if(Road.IsValid())return Frame().InverseTransformPosition(Road->AccessGrip(float(Open),Inside,float(Pull)));
+        FVector P=ClosedGrip+(Inside?FVector(28.,18.,2.):FVector(0.,-2.*Pull,0.));
+        if(Slider)return P+FVector(-Stroke*FMath::SmoothStep(.16,1.,Open),-16.*FMath::SmoothStep(0.,.22,Open),0.);
+        return CustomAxis+FQuat(FVector::UpVector,Open*1.13).RotateVector(P-CustomAxis);
+    }
+    void Door(double Open,double Pull,bool Managed){
+        if(auto* Car=Road.Get())Car->SetAccessPose(float(Open),float(Pull),Managed);
+        else if(auto* Panel=Custom.Get()){
+            if(Overlay)Overlay->Show(Managed);
+            const auto Space=Frame();
+            auto T=Closed;
+            if(Slider)T.AddToTranslation({-Stroke*FMath::SmoothStep(.16,1.,Open),-16.*FMath::SmoothStep(0.,.22,Open),0.});
+            else T.SetRotation(FQuat(FVector::UpVector,Open*1.13)*T.GetRotation());
+            Panel->SetWorldTransform(T*Space);
+        }
+    }
+    bool Ground(FVector& P)const{
+        auto* C=Pilot.Get();auto* V=Vehicle.Get();const auto Here=Frame().TransformPosition(P);
+        const auto* Capsule=C->GetCapsuleComponent();
+        const double Half=Capsule->GetScaledCapsuleHalfHeight(),Radius=Capsule->GetScaledCapsuleRadius();
+        FCollisionQueryParams Q(SCENE_QUERY_STAT(NRDriverStep),false,C);Q.AddIgnoredActor(V);
+        FHitResult H;UWorld* W=C->GetWorld();
+        if(!W->LineTraceSingleByChannel(H,Here+FVector(0,0,76.),Here-FVector(0,0,Half+72.),ECC_Pawn,Q)||
+           H.ImpactNormal.Z<.76||!H.GetComponent()||Cast<APawn>(H.GetActor())||H.GetComponent()->GetCollisionObjectType()==ECC_Vehicle)return false;
+        const FVector Stand=H.ImpactPoint+FVector(0,0,Half+2.);
+        if(W->OverlapBlockingTestByChannel(Stand,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(Radius,Half),Q))return false;
+        const FVector Local=Frame().InverseTransformPosition(Stand);
+        if(FMath::Abs(Local.Z-P.Z)>55.)return false;
+        P=Local;return true;
+    }
+    bool BuildRoute(FVector From,FVector To){
+        auto* C=Pilot.Get();auto* V=Vehicle.Get();
+        const auto* Capsule=C->GetCapsuleComponent();
+        const auto Shape=FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius()-.5f,Capsule->GetScaledCapsuleHalfHeight()-20.f);
+        const auto Space=Frame();
+        FCollisionQueryParams Q(SCENE_QUERY_STAT(NRDriverWalk),false,C);
+        auto Attempt=[&](TArray<FVector> Path){
+            TArray<double> Arc;Arc.Add(0.);FHitResult H;
+            for(int32 I=1;I<Path.Num();++I){
+                if(!Ground(Path[I]))return false;
+                if(C->GetWorld()->SweepSingleByChannel(H,Space.TransformPosition(Path[I-1]),Space.TransformPosition(Path[I]),
+                    FQuat::Identity,ECC_Pawn,Shape,Q)&&(!H.bStartPenetrating||H.GetActor()!=V))return false;
+                const double Len=FVector::Distance(Path[I-1],Path[I]);
+                if(FMath::Abs(Path[I].Z-Path[I-1].Z)>22.+.25*Len)return false;
+                Arc.Add(Arc.Last()+Len);
+            }
+            if(Arc.Last()>1320.)return false;
+            Route=MoveTemp(Path);Distance=MoveTemp(Arc);
+            Walk=FMath::Clamp(Distance.Last()/265.,.14,5.1);
+            return true;
+        };
+        if(Attempt({From,To}))return true;
+        const double First=From.X>0.?1.:-1.;
+        for(double Side:{First,-First}){
+            const double X=Clearance*Side;
+            const FVector Near(X,ClosedGrip.Y-68.,To.Z),Far(X,-ClosedGrip.Y+68.,To.Z);
+            if(From.Y>0.&&Attempt({From,Far,Near,To}))return true;
+            if(Attempt({From,Near,To}))return true;
+        }
+        return false;
+    }
+    FVector StepRoute(double T,double& Facing)const{
+        const double U=FMath::Clamp(T/Walk,0.,1.);
+        const double D=Distance.Last()*U;
+        int32 K=1;while(K+1<Distance.Num()&&D>Distance[K])++K;
+        const auto Along=Route[K]-Route[K-1];
+        const double Target=Along.SizeSquared2D()>4.?Along.Rotation().Yaw:90.;
+        Facing=Yaw+FRotator::NormalizeAxis(Target-Yaw)*FMath::SmoothStep(0.,.24,U);
+        const double Stand=Slider?87.:56.;
+        Facing+=FRotator::NormalizeAxis(Stand-Facing)*FMath::SmoothStep(.68,1.,U);
+        return FMath::Lerp(Route[K-1],Route[K],(D-Distance[K-1])/FMath::Max(.001,Distance[K]-Distance[K-1]));
+    }
+    FVector PullStance(double Open)const{
+        const auto Handle=Grip(Open);
+        return FVector(Handle.X-(Slider?6.:34.+23.*Open),Handle.Y-(Slider?48.:38.-9.*Open),Height);
+    }
+};
+bool ANRVehicleController::BeginDriverMove(ANRCharacter* C,APawn* Vehicle,bool Leaving){
+    if(!C||Entry||!Vehicle||C->Gear().health<=0||C->Swinging()||C->InWater())return false;
+    auto* Road=Cast<ANRPlayerRoadPawn>(Vehicle);
+    if(Road&&(!Road->HasAccessDoor()||!Road->CanOpenFrom(C))){
+        ClientMessage(TEXT("ドアを開けるための空間が足りません"));return false;
+    }
+    auto Move=MakeShared<FNRDriverEntry>();Move->Out=Leaving;Move->Vehicle=Vehicle;Move->Pilot=C;Move->Road=Road;
+    const auto Frame=Move->Frame();
+    const double Half=C->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    Move->Original=C->GetActorLocation();Move->Yaw=FRotator::NormalizeAxis(C->GetActorRotation().Yaw-Frame.Rotator().Yaw);
+    Move->Height=Half-65.;
+    if(Road){
+        Move->Slider=Road->SlidingDoor();
+        Move->ClosedGrip=Move->Grip(0.);
+        Move->Seat=Road->AccessSeat(Half);
+        Move->Clearance=278.;
+    }else if(ExternalPort&&ExternalPort->Leaf.IsValid()&&ExternalPort->Leaf->GetOwner()==Vehicle){
+        const auto& D=*ExternalPort;
+        Move->Overlay=ExternalPort;Move->Custom=D.Leaf;Move->Slider=D.Sliding;
+        Move->Closed=D.Leaf->GetComponentTransform().GetRelativeTransform(Frame);
+        Move->Stroke=D.Stroke;Move->CustomAxis=D.Hinge;Move->Clearance=D.Span;
+        Move->Height=Half+D.GroundZ;Move->Seat=D.Chair+FVector(0,0,Half);
+        Move->ClosedGrip=D.Outside;
+    }else{
+        auto* P=NRPanel::FactoryDoor(Vehicle);if(!P)return false;
+        Move->Custom=P;Move->Closed=P->GetComponentTransform().GetRelativeTransform(Frame);
+        Move->Slider=P->ComponentHasTag(TEXT("NRSlidingDoor"));
+        const auto Bounds=Vehicle->GetComponentsBoundingBox(false);
+        Move->Slider|=bCurrentBus;Move->Clearance=bCurrentBus?665.:283.;
+        Move->Height=Half+Bounds.Min.Z-Vehicle->GetActorLocation().Z;
+        Move->ClosedGrip=FVector(bCurrentBus?355.:-24.,bCurrentBus?-131.:-94.,Move->Height+13.);
+        Move->CustomAxis=Move->Custom.IsValid()?Frame.InverseTransformPosition(Move->Custom->GetComponentLocation()):Move->ClosedGrip+FVector(85.,0,0);
+        Move->Seat=FVector(bCurrentBus?419.:-12.,-38.,Move->Height+(bCurrentBus?72.:12.));
+    }
+    FVector Standing=Move->PullStance(0.);
+    if(!Move->Ground(Standing)){ClientMessage(TEXT("ドアの前に立てる場所がありません"));return false;}
+    Move->Height=Standing.Z;Move->Landing=Standing;
+    for(double T:{.33,.67,1.}){
+        auto Back=Move->PullStance(T);
+        if(!Move->Ground(Back)){ClientMessage(TEXT("ドアの手前が塞がっています"));return false;}
+    }
+    if(!Leaving&&!Move->BuildRoute(Frame.InverseTransformPosition(C->GetActorLocation()),Standing)){
+        ClientMessage(TEXT("運転席側のドアに近づいてください"));return false;
+    }
+    if(Road)Road->Park();
+#if NR_WITH_CHAOS
+    if(auto* Chaos=Cast<AWheeledVehiclePawn>(Vehicle))if(auto* M=Cast<UChaosWheeledVehicleMovementComponent>(Chaos->GetVehicleMovement())){
+        M->SetThrottleInput(0);M->SetSteeringInput(0);M->SetBrakeInput(1);M->SetHandbrakeInput(true);
+    }
+#endif
+    Entry=Move;Driver=C;
+    C->SetTransitManaged(true);C->GetCharacterMovement()->StopMovementImmediately();C->SetBase(static_cast<UPrimitiveComponent*>(nullptr));C->GetCharacterMovement()->DisableMovement();
+    C->SetActorEnableCollision(false);C->SetActorHiddenInGame(false);C->SetRidePose(Leaving?1.f:0.f,true);
+    if(C->GetAttachParentActor())C->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+    bHandbrake=true;CraftForward=CraftRight=PedalAxis=0.f;
+    Move->Door(0.,0.,true);return true;
+}
+void ANRVehicleController::CancelDriverMove(){
+    if(!Entry)return;
+    auto Move=Entry;Entry.Reset();
+    auto* C=Move->Pilot.Get();auto* V=Move->Vehicle.Get();
+    if(V)Move->Door(0.,0.,false);
+    if(!C){Driver=nullptr;return;}
+    if(Move->Out&&V&&GetPawn()==V){
+        C->AttachToActor(V,FAttachmentTransformRules::KeepWorldTransform);C->SetActorLocation(Move->Original);
+        C->SetRidePose(1.f,true);C->ReleaseHandle();return;
+    }
+    C->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+    if(GetPawn()!=C)Possess(C);
+    if(!Move->Out)C->SetActorLocation(Move->Original);
+    C->SetActorEnableCollision(true);C->SetTransitManaged(false);C->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    Driver=nullptr;bHandbrake=false;
+}
+void ANRVehicleController::StepDriverMove(float Dt){
+    if(!Entry)return;
+    auto& Move=*Entry;
+    auto* C=Move.Pilot.Get();auto* V=Move.Vehicle.Get();
+    if(!C||!V||(!Move.Road.IsValid()&&!Move.Custom.IsValid())||GetPawn()!=(Move.Out?V:static_cast<APawn*>(C))){CancelDriverMove();return;}
+    if(MapOpen())return;
+    const double D=FMath::Clamp(double(Dt),0.,.09);Move.Clock+=D;
+    const auto Frame=Move.Frame();
+    const double T=Move.Clock-Move.Walk;
+    const double Unseal=.38,Wide=Move.Slider?1.33:1.14,Transfer=Wide+.93,End=Transfer+(Move.Slider?1.:.84);
+    auto Blend=[&](double A,double B){return FMath::SmoothStep(A,B,T);};
+    const double Open=Blend(Unseal,Wide)*(1.-Blend(Transfer+.06,End-.09));
+    const double Pull=Blend(.2,Unseal)*(1.-Blend(Unseal+.07,Wide-.09));
+    if(!Move.Unlatched&&T>=Unseal){
+        if(Move.Road.IsValid()&&!Move.Road->CanOpenFrom(C)){CancelDriverMove();return;}
+        Move.Unlatched=true;NRAudio::PlayDoorClunk(V,V->GetWorld(),Frame.TransformPosition(Move.ClosedGrip),true);
+    }
+    if(!Move.LatchSound&&T>=End-.12){
+        Move.LatchSound=true;NRAudio::PlayDoorClunk(V,V->GetWorld(),Frame.TransformPosition(Move.ClosedGrip),false);
+    }
+    Move.Door(Open,Move.Out?0.:Pull,true);
+    double Yaw=0.;
+    FVector Local;
+    const double Relative=Blend(Wide-.02,Transfer);
+    const double EntryPhase=Move.Out?1.-Relative:Relative;
+    const double Duck=FMath::Sin(UE_DOUBLE_PI*EntryPhase);
+    const auto Threshold=FVector(Move.ClosedGrip.X+8.,Move.ClosedGrip.Y-15.,Move.Height+4.);
+    const double Crouch=Move.Slider?.64:1.;
+    const double Bend=Crouch*FMath::SmoothStep(.03,.49,EntryPhase)*(1.-FMath::SmoothStep(.56,1.,EntryPhase));
+    double Seat=FMath::SmoothStep(.43,.96,EntryPhase);
+    if(T<0.){
+        Local=Move.StepRoute(Move.Clock,Yaw);Seat=0.;
+    }else{
+        const double Hall=FMath::SmoothStep(0.,.45,EntryPhase),Sit=FMath::SmoothStep(.41,1.,EntryPhase);
+        const FVector Wait=Move.PullStance(Open);
+        const FVector Doorway=FMath::Lerp(Wait,Threshold,Hall);
+        Local=FMath::Lerp(Doorway,Move.Seat,Sit);
+        Local.Z+=Duck*4.;
+        const double Heading=Move.Slider?87.:56.-Open*17.;
+        Yaw=FMath::Lerp(FMath::Lerp(Heading,Move.Out?-82.:94.,Hall),0.,Sit);
+        const double Lean=Open*(Move.Out?1.-Relative:Relative);
+        Local+=FVector(Lean*9.,-Lean*20.,0.);
+        Yaw-=22.*Lean;
+    }
+    const FVector Previous=C->GetActorLocation(),Here=Frame.TransformPosition(Local);
+    C->SetActorLocationAndRotation(Here,Frame.GetRotation()*FRotator(0.,Yaw,0.).Quaternion(),false,nullptr,ETeleportType::None);
+    C->SetRidePose(float(Seat),true,((Here-Previous)/FMath::Max(.001,D)).GetClampedToMaxSize(253.),float(Bend+.16*Seat));
+    if(T>=0.&&EntryPhase>.001&&EntryPhase<.999){
+        // Inside leg crosses the sill first. On exit the same contact order
+        // runs backwards, so the outside foot supports the body on the road.
+        const double Half=C->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        const double ThresholdZ=Move.Height-Half+(Move.Overlay&&Move.Slider?37.:24.);
+        for(int32 I=0;I<2;I++){
+            const double Sign=I?1.:-1.;
+            const double Phase=I?FMath::SmoothStep(.025,.66,EntryPhase):FMath::SmoothStep(.30,.98,EntryPhase);
+            auto Step=Move.PullStance(1.)+FVector(-9.*Sign,0.,9.-Half);
+            const auto Cabin=Move.Seat+FVector(52.,Sign*14.5,14.-Half);
+            const auto Lip=FVector(Move.ClosedGrip.X+14.-Sign*8.,Move.ClosedGrip.Y-2.,FMath::Max(ThresholdZ+15.,Cabin.Z+8.));
+            auto Foot=Phase<.5?FMath::Lerp(Step,Lip,Phase*2.):FMath::Lerp(Lip,Cabin,Phase*2.-1.);
+            Foot.Z+=8.*FMath::Sin(Phase*UE_DOUBLE_PI);
+            C->PlantFoot(I,Frame.TransformPosition(Foot),FMath::SmoothStep(0.,.1,EntryPhase)*(1.-FMath::SmoothStep(.81,1.,EntryPhase)));
+        }
+    }
+    if(T>=0.){
+        const bool Inner=Move.Out?T<Wide+.49:T>=Wide+.49;
+        const double First=Blend(.01,.28)*(1.-Blend(Wide-.05,Wide+.21));
+        const double Last=Blend(Transfer-.24,Transfer+.04)*(1.-Blend(End-.13,End));
+        const double Weight=FMath::Max(First,Last);
+        const double Grip=FMath::Max(Blend(.2,.36)*(1.-Blend(Wide-.03,Wide+.13)),
+            Blend(Transfer-.09,Transfer+.1)*(1.-Blend(End-.18,End-.04)));
+        const FVector Normal=FQuat(FVector::UpVector,Move.Slider?0.:Open*1.15).RotateVector({0.,Inner?1.:-1.,0.});
+        C->ReachHandle(Frame.TransformPosition(Move.Grip(Open,Inner,Pull)),Frame.TransformVectorNoScale(Normal),float(Weight),float(Grip),Inner?0:1);
+    }
+    if(T<End)return;
+    Move.Door(0.,0.,false);
+    if(!Move.Out){
+        C->AttachToActor(V,FAttachmentTransformRules::KeepWorldTransform);C->SetRidePose(1.f,true,FVector::ZeroVector,.16f);
+        C->ReleaseHandle();
+        bAutoManageActiveCameraTarget=false;Possess(V);bAutoManageActiveCameraTarget=true;
+        if(GetPawn()!=V){CancelDriverMove();return;}
+        bReverse=false;
+#if NR_WITH_CHAOS
+        if(auto* Chaos=Cast<AWheeledVehiclePawn>(V))if(auto* M=Cast<UChaosWheeledVehicleMovementComponent>(Chaos->GetVehicleMovement())){
+            if(!IsValid(VehicleBoom)||VehicleBoom->GetOwner()!=V){
+                VehicleBoom=NewObject<USpringArmComponent>(V);V->AddInstanceComponent(VehicleBoom);
+                VehicleBoom->SetupAttachment(V->GetRootComponent());VehicleBoom->TargetArmLength=650;
+                VehicleBoom->SocketOffset=FVector(0,0,180);VehicleBoom->RegisterComponent();
+                VehicleCamera=NewObject<UCameraComponent>(V);V->AddInstanceComponent(VehicleCamera);
+                VehicleCamera->SetupAttachment(VehicleBoom,USpringArmComponent::SocketName);VehicleCamera->RegisterComponent();
+            }
+            M->SetUseAutomaticGears(true);M->SetTargetGear(1,true);M->SetBrakeInput(0.f);M->SetHandbrakeInput(false);
+        }
+#endif
+        SetViewTargetWithBlend(V,.39f,VTBlend_Cubic,0.f,true);
+        ClientMessage(TEXT("W/S 加速・ブレーキ　A/D 操舵　R 後退　X 視点切替　E 降車"));
+    }else{
+        bAutoManageActiveCameraTarget=false;Possess(C);bAutoManageActiveCameraTarget=true;
+        if(GetPawn()!=C){if(GetPawn()!=V)Possess(V);CancelDriverMove();return;}
+        C->SetActorRotation(FRotator(0,C->GetActorRotation().Yaw,0));
+        C->SetTransitManaged(false);C->SetActorEnableCollision(true);
+        C->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        SetControlRotation(C->GetActorRotation());SetViewTargetWithBlend(C,.35f,VTBlend_Cubic,0.f,true);
+        Driver=nullptr;
+    }
+    bHandbrake=false;CraftForward=CraftRight=PedalAxis=0.f;Entry.Reset();
+}
+bool ANRVehicleController::DriverMoveView(FMinimalViewInfo& View)const{
+    if(!Entry||!Entry->Vehicle.IsValid()||!Entry->Pilot.IsValid())return false;
+    const auto& M=*Entry;const auto Frame=M.Frame();
+    const auto Eye=M.Pilot->GetActorLocation()+FVector(0,0,17.);
+    const FVector Handle=Frame.TransformPosition(M.ClosedGrip+FVector(0,0,26.));
+    const double Mix=FMath::SmoothStep(FMath::Max(0.,M.Walk-.64),M.Walk+.23,M.Clock);
+    if(Mix<=.001)return false;
+    const FVector At=FMath::Lerp(Eye,Handle,.46);
+    FVector Camera=At+Frame.TransformVectorNoScale({-185.,-272.,98.});
+    FCollisionQueryParams Q(SCENE_QUERY_STAT(NRDriverCamera),false,M.Pilot.Get());Q.AddIgnoredActor(M.Vehicle.Get());
+    FHitResult H;
+    if(GetWorld()->SweepSingleByChannel(H,At,Camera,FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(9.),Q))
+        Camera=H.Location+H.Normal*4.;
+    View.Location=FMath::Lerp(View.Location,Camera,Mix);
+    View.Rotation=FQuat::Slerp(View.Rotation.Quaternion(),(At-Camera).Rotation().Quaternion(),Mix).Rotator();
+    View.FOV=FMath::Lerp(View.FOV,68.f,float(Mix));return true;
+}

@@ -1,0 +1,1 @@
+{"FileVersion":3,"Version":1,"VersionName":"0.3.23","FriendlyName":"Night Relay Mass Traffic Preview","Category":"Gameplay","CanContainContent":false,"Modules":[{"Name":"NRMassTraffic","Type":"Runtime","LoadingPhase":"Default"}]}

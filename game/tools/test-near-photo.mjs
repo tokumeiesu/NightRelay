@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,writeFile,mkdir,stat} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {execFileSync} from 'node:child_process';import {fileURLToPath} from 'node:url';
+import {nearPhoto} from './near-photo.mjs';import {tileAt,sha} from './import-map.mjs';
+process.env.NIGHTRELAY_OFFLINE='1';
+const root=await mkdtemp(join(tmpdir(),'nr-near-'));const t=tileAt(35.65,139.7,17),dir=join(root,'world');
+// Header-valid JPEG fixtures with distinct COM payloads; actual UE decode is not tested here.
+const img=i=>Buffer.concat([Buffer.from('ffd8fffe0003','hex'),Buffer.from([i]),Buffer.from('ffc0000b080100010001011100ffd9','hex')]);
+try{let hits=[],live=0,peak=0;const getBytes=async(url,host)=>{assert.equal(host,'cyberjapandata.gsi.go.jp');const m=url.match(/18\/(\d+)\/(\d+)\.jpg$/);assert(m);let x=+m[1]-t.x*2,y=+m[2]-t.y*2;assert([0,1].includes(x)&&[0,1].includes(y));hits.push(x+2*y);peak=Math.max(peak,++live);await new Promise(r=>setTimeout(r,5));live--;return img(x+2*y);};
+ const first=join(root,'first');let r=await nearPhoto(dir,t,first,{getBytes});assert(r.ready);assert.equal(peak,4);assert.equal(hits.length,4);for(let i=0;i<4;i++)assert.deepEqual(await readFile(join(first,`${i}.jpg`)),img(i));
+ hits=[];assert((await nearPhoto(dir,t,join(root,'second'),{getBytes})).ready);assert.equal(hits.length,0);
+ // A missing child must never publish a partially populated overlay.
+ let fail=await nearPhoto(join(root,'empty'),t,join(root,'failed'),{getBytes:async u=>{if(u.endsWith(`/${t.y*2+1}.jpg`))throw Error('fixture unavailable');return img(1);}});assert.equal(fail.ready,false);await assert.rejects(stat(join(root,'failed')));
+ // Real read-only SQLite cache, no full atlas; use a fixture provider's explicit key template.
+ const cache=join(root,'cache'),provider=join(root,'provider.json'),msfsWorld=join(root,'msfs');await mkdir(cache);await mkdir(msfsWorld);
+ const cfg={allowGameUse:true,license:'fixture only',attribution:'MSFS near fixture',keyTemplate:'https://example.test/{z}/{x}/{y}.jpg'};
+ await writeFile(provider,JSON.stringify(cfg));await writeFile(join(msfsWorld,'msfs-source.json'),JSON.stringify({allowGameUse:true,cache,provider}));
+ const py=process.env.NIGHTRELAY_GEO_PYTHON||'python3';execFileSync(py,['-c',`import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute('CREATE TABLE Cache(key TEXT,raw INTEGER,expire_time REAL,mode INTEGER,filename TEXT,value BLOB)')\nfor i in range(4):c.execute('INSERT INTO Cache VALUES (?,1,NULL,1,NULL,?)',(f'https://example.test/18/{int(sys.argv[2])*2+i%2}/{int(sys.argv[3])*2+i//2}.jpg',bytes.fromhex(sys.argv[4+i])))\nc.commit();c.close()`,join(cache,'cache.db'),String(t.x),String(t.y),...Array.from({length:4},(_,i)=>img(i).toString('hex'))]);
+ const old=process.env.NIGHTRELAY_GEO_PYTHON;process.env.NIGHTRELAY_GEO_PYTHON=py;try{const dest=join(root,'msfs-out');const m=await nearPhoto(msfsWorld,t,dest,{getBytes:async()=>{throw Error('MSFS must be used');}});assert.equal(m.attribution,cfg.attribution);for(let i=0;i<4;i++)assert.deepEqual(await readFile(join(dest,`${i}.jpg`)),img(i));const no=await nearPhoto(msfsWorld,{z:17,x:0,y:0},join(root,'unsupported'),{getBytes:async()=>{throw Error('no provider');}});assert.equal(no.ready,false);}finally{if(old===undefined)delete process.env.NIGHTRELAY_GEO_PYTHON;else process.env.NIGHTRELAY_GEO_PYTHON=old;}
+ // Different providers' incomplete manifests cannot be mixed.
+ const split=join(root,'split');for(let i=0;i<4;i++){const p=join(split,'external-xyz',`pack${i}`),rel=`18/${t.x*2+i%2}/${t.y*2+Math.floor(i/2)}.jpg`;await mkdir(join(p,'18',String(t.x*2+i%2)),{recursive:true});await writeFile(join(p,rel),img(i));await writeFile(join(p,'manifest.json'),JSON.stringify({schema:1,allowGameUse:true,attribution:`split ${i}`,license:'fixture',tiles:{[rel]:sha(img(i))}}));}assert.equal((await nearPhoto(split,t,join(root,'split-out'),{getBytes:async()=>{throw Error('offline');}})).ready,false);
+ console.log('PASS four parallel children, validated cache hit, partial failure isolation, real SQLite four-child MSFS export, no mixed provider patch');
+}finally{await rm(root,{recursive:true,force:true});}

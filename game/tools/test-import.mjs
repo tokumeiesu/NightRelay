@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {tileAt,decode} from './import-map.mjs';
+const v=n=>{let a=[];do{let x=n%128;n=Math.floor(n/128);a.push(x+(n?128:0))}while(n);return Buffer.from(a)};
+const field=(i,n)=>Buffer.concat([v(i*8),v(n)]);
+const bytes=(i,b)=>Buffer.concat([v(i*8+2),v(b.length),b]);
+const packed=(i,a)=>bytes(i,Buffer.concat(a.map(v)));
+const str=(i,s)=>bytes(i,Buffer.from(s));
+const feature=Buffer.concat([packed(2,[0,0]),field(3,2),packed(4,[9,200,200,10,400,0])]);
+const layer=Buffer.concat([str(1,'transportation'),bytes(2,feature),str(3,'class'),bytes(4,str(1,'primary')),field(5,4096),field(15,2)]);
+const building=Buffer.concat([packed(2,[0,0]),field(3,3),packed(4,[9,1000,1000,26,200,0,0,200,199,0,15])]);
+const bl=Buffer.concat([str(1,'building'),bytes(2,building),str(3,'render_height'),bytes(4,field(4,15)),field(5,4096),field(15,2)]);
+assert.deepEqual(tileAt(0,0),{z:14,x:8192,y:8192});
+assert.throws(()=>tileAt(90,0));
+assert.throws(()=>tileAt(0,180));
+let d=decode(Buffer.concat([bytes(3,layer),bytes(3,bl)]),tileAt(35.6595,139.7005));
+assert.equal(d.roads.length,1);assert.equal(d.roads[0].width,10);assert.equal(d.buildings.length,1);assert.equal(d.buildings[0].height,15);assert.equal(d.buildings[0].ring.length,4);assert(d.size>1900&&d.size<2100);assert(d.roads[0].a[0]<d.roads[0].b[0]);
+assert.equal(decode(Buffer.alloc(0),tileAt(0,0)).roads.length,0);
+console.log('PASS: tile projection, coordinate validation, actual bundled MVT decoder, road width, polygon and height, empty data');

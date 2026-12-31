@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "notes": "Verified operator facts (not imagery) joined to OSM nodes and directed links; provision does not initiate payments or denote daily live status.",
+  "records": [
+    {
+      "id": "osm:n4741655053",
+      "roadId": "osm:w760526455",
+      "point": [
+        139.6626855,
+        35.4914508
+      ],
+      "grade": 2,
+      "mode": "electronic-only",
+      "name": "岸谷生麦",
+      "checked": "2026-12-20",
+      "source": "https://www.shutoko.jp/driving/route/entrance-exit/kishiyanamamugi/"
+    },
+    {
+      "id": "osm:n4741655106",
+      "roadId": "osm:w760526453",
+      "point": [
+        139.6656205,
+        35.4918141
+      ],
+      "grade": 1,
+      "mode": "electronic-only",
+      "name": "岸谷生麦",
+      "checked": "2026-12-20",
+      "source": "https://www.shutoko.jp/driving/route/entrance-exit/kishiyanamamugi/"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+; Legacy package schema marker only. Night Relay now uses NightRelay.uproject.
+; Do not launch with Godot.
+config_version=5

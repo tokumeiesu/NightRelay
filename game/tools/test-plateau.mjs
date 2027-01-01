@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,rm,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {plateau,fuse,nearFirst} from './plateau.mjs';
+import {tileCenter,hasSourceVolume} from './window.mjs';
+import {sha} from './import-map.mjs';
+import {composite} from './world-composite.mjs';
+const t={x:14552,y:6448,z:14},p={x:t.x*8+4,y:t.y*8+4,z:17};
+const building=(id,x,source='overture:height')=>({id,ring:[[x,5],[x+10,5],[x+10,15],[x,15]],heightProvenance:source,observedHeight:9});
+const one=building('a',5,'plateau:measuredHeight'),d={roads:[],source:'fixture',buildings:[building('b',9),building('c',60)]};
+assert(hasSourceVolume(one));
+assert.equal(fuse(d,[]),d);
+const mixed=fuse(d,[one]);
+assert.deepEqual(mixed.buildings.map(b=>b.id),['a','c']);
+const center=tileCenter(t);
+mixed.buildings.reverse();nearFirst(mixed.buildings,t,center.lat,center.lon);
+assert.equal(mixed.buildings[0].id,'a');
+const root=await mkdtemp(join(tmpdir(),'nr-plateau-'));
+try{
+ const path=join(root,'plateau-v1','14-14552-6448.json');
+ await mkdir(join(root,'plateau-v1'));
+ const bytes=Buffer.from(JSON.stringify({...t,rows:[one],time:Date.now(),complete:true}));
+ await writeFile(path,bytes);await writeFile(path+'.sha256',sha(bytes));
+ assert.deepEqual(await plateau(root,t),[one]);
+ const patch=await composite(root,p,join(root,'out'),{load:async()=>d,loadSurvey:async()=>null,capture:async()=>null,photo:async()=>({ready:true,attribution:'fixture'}),preferred:'plateau'});
+ assert.equal(patch.image.grid,2);
+ assert.deepEqual(patch.buildings.map(b=>b.id).sort(),['a','c']);
+ assert.match(patch.source,/PLATEAU/);
+ await writeFile(path,'{}');assert.deepEqual(await plateau(root,t),[]);
+}finally{await rm(root,{recursive:true,force:true})}
+console.log('PASS PLATEAU cache integrity, source fusion, near ordering and photo binding');

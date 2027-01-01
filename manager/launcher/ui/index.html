@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Night Relay Launcher</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="backdrop"></div>
+    <div class="vignette"></div>
+
+    <!-- Top title/drag bar -->
+    <header class="topbar" id="dragBar">
+      <div class="brand-chip">
+        <span class="brand-dot"></span>
+        <span>NIGHT RELAY</span>
+        <span class="store-badge" id="storeBadge">STANDALONE</span>
+      </div>
+      <div class="win-actions">
+        <button class="win-btn" id="btnSettingsTop" title="地域パック・軽量化設定">&#9881;</button>
+        <button class="win-btn" id="btnMin" title="最小化">&#8212;</button>
+        <button class="win-btn close" id="btnClose" title="閉じる">&#10005;</button>
+      </div>
+    </header>
+
+    <!-- Left compact game rail -->
+    <aside class="rail-left">
+      <div class="emblem active" title="Night Relay">NR</div>
+      <button class="rail-btn" id="btnOpenRegions" title="よく行く地域を事前DL">&#127758;</button>
+      <button class="rail-btn" id="btnCheckUpdates" title="パッチ・更新確認">&#8635;</button>
+    </aside>
+
+    <!-- Right compact utility rail -->
+    <aside class="rail-right">
+      <button class="icon-pill" data-url="https://github.com/tokumeiesu/NightRelay" title="GitHub">GH</button>
+      <button class="icon-pill" id="btnOpenWorld" title="ワールドキャッシュを開く">&#128193;</button>
+      <button class="icon-pill" id="btnOpenLogs" title="ログを開く">&#128196;</button>
+      <button class="icon-pill" id="btnPrune" title="キャッシュ軽量化整理">&#9851;</button>
+    </aside>
+
+    <!-- Main hero & bottom HUD -->
+    <main class="stage">
+      <section class="hero">
+        <div class="hero-tag">OPEN-EARTH REALTIME DRIVING</div>
+        <h1>NIGHT RELAY</h1>
+        <p class="hero-sub">世界中の実測3D都市・地形を自動取得して軽量化。<br />よく行く地域だけ事前にまとめて準備できます。</p>
+        <div class="hero-pills">
+          <button class="pill" id="btnVersionPill">バージョン情報</button>
+          <button class="pill accent" id="btnQuickRegions">よく行く地域を選択</button>
+          <button class="pill update hidden" id="btnLauncherUpdate">ランチャーを更新</button>
+          <span class="pill subtle" id="qualityPill">標準 512px / 生データ自動削除</span>
+        </div>
+      </section>
+
+      <footer class="bottom-bar">
+        <div class="news-card">
+          <div class="news-tabs">
+            <span class="tab active">キャッシュ状況</span>
+            <span class="tab" id="patchRevText">Patch: base</span>
+          </div>
+          <div class="news-rows">
+            <div class="news-row">
+              <span>変換済み 3D・地形</span>
+              <strong id="statKept">計測中...</strong>
+            </div>
+            <div class="news-row">
+              <span>生ダウンロード領域</span>
+              <strong id="statRaw">計測中...</strong>
+            </div>
+            <div class="news-row">
+              <span>導入済み地域パック</span>
+              <strong id="statRegions">0 地域</strong>
+            </div>
+            <div class="news-row">
+              <span>配布・更新</span>
+              <strong id="statRelease">確認中...</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="cta-area">
+          <div class="progress-wrap hidden" id="progressWrap">
+            <div class="progress-meta">
+              <span id="progressLabel">準備中...</span>
+              <span id="progressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill"></div>
+            </div>
+            <div class="progress-foot">
+              <span id="progressSpeed"></span>
+              <button class="mini-btn" id="btnPausePrefetch">一時停止</button>
+            </div>
+          </div>
+          <div class="cta-row">
+            <button class="cta-btn" id="btnPrimary">
+              <span class="cta-circle" id="ctaIcon">&#9654;</span>
+              <span id="ctaText">ゲーム開始</span>
+            </button>
+            <button class="menu-btn hidden" id="btnMenu" title="メニュー">
+              &#9776;
+              <span class="menu-dot hidden" id="menuDot"></span>
+            </button>
+            <div class="cta-menu hidden" id="ctaMenu">
+              <button class="cta-menu-item" id="menuGameSettings">ゲーム設定</button>
+              <button class="cta-menu-item" id="menuRegions">
+                高精細3D・地域パック管理
+                <span class="inline-dot hidden" id="menuRegionsDot"></span>
+              </button>
+              <button class="cta-menu-item" id="menuPlayCurrent">現行版でプレイ</button>
+              <button class="cta-menu-item" id="menuShortcut">デスクトップ画面にショートカットを作成</button>
+              <button class="cta-menu-item" id="menuCheckUpdates">アップデートチェック</button>
+              <button class="cta-menu-item" id="menuRepair">一括修復</button>
+            </div>
+          </div>
+          <div class="locate-row" id="locateRow">
+            <span id="locatePrompt">インストール済みですか？ </span><button class="link-btn" id="btnLocateBottom">ゲームの場所を特定</button>
+            <button class="link-btn hidden" id="btnPlayCurrent">現行版でプレイ</button>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <!-- HoYoPlay-style Install / Regional Prefetch Modal -->
+    <div class="modal-backdrop hidden" id="modalBackdrop">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h2 id="modalTitle">地域データ・軽量化設定</h2>
+          <button class="modal-close" id="btnModalClose">&#10005;</button>
+        </div>
+
+        <div class="modal-body">
+          <!-- Install path -->
+          <div class="panel-box">
+            <span class="drive-badge" id="modalDrive">SSD</span>
+            <span class="path-text" id="modalInstallPath">C:\</span>
+            <button class="link-gold" id="btnChangeDir">変更</button>
+          </div>
+
+          <!-- Quality & Lightweighting -->
+          <div class="section-row">
+            <div class="section-label">品質・軽量化モード</div>
+            <div class="seg-group" id="qualityGroup">
+              <button class="seg" data-q="lite">軽量 (NRB1)</button>
+              <button class="seg active" data-q="medium">標準 (512px)</button>
+              <button class="seg" data-q="high">高精細 (1024px)</button>
+            </div>
+          </div>
+
+          <div class="section-split">
+            <label class="check-row">
+              <input type="checkbox" id="chkEvictRaw" checked />
+              <span>変換後に生データを削除して容量を最小化（最大 90% 削減・推奨）</span>
+            </label>
+            <div class="slider-row">
+              <span>上限 <strong id="capLabel">16 GB</strong></span>
+              <input type="range" id="rngCap" min="4" max="32" step="2" value="16" />
+            </div>
+          </div>
+
+          <!-- Regional Prefetch Checkboxes (Prefecture / Country) -->
+          <div class="region-header">
+            <div class="section-label">よく行く地域（県別・国別にチェックで一括ダウンロード）</div>
+            <div class="bulk-actions">
+              <button class="mini-link" id="btnSelectVisible">表示中を全選択</button>
+              <button class="mini-link" id="btnClearVisible">解除</button>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="cat-tabs" id="catTabs">
+              <button class="cat-tab active" data-cat="jp">日本（都道府県）</button>
+              <button class="cat-tab" data-cat="world">海外（国・地域）</button>
+              <button class="cat-tab" data-cat="all">すべて</button>
+            </div>
+            <input type="text" class="search-input" id="regionSearch" placeholder="県名・国名・地方で検索..." />
+          </div>
+
+          <div class="sub-chips" id="subChips"></div>
+          <div class="region-grid" id="regionGrid"></div>
+
+          <!-- Totals summary -->
+          <div class="totals-row">
+            <span>一時ダウンロード目安: <strong id="estDown">0 MB</strong></span>
+            <span>|</span>
+            <span>必要容量（残る目安）: <strong id="estKept">0 MB</strong></span>
+            <span>|</span>
+            <span>空き容量: <strong id="estFree">--</strong></span>
+          </div>
+
+          <!-- Shortcuts (hidden in Steam/EGS mode) -->
+          <div class="shortcuts-row" id="shortcutsRow">
+            <label class="check-row"><input type="checkbox" id="chkDesk" checked /><span>デスクトップ画面にショートカットを作成</span></label>
+            <label class="check-row"><input type="checkbox" id="chkStart" checked /><span>スタートメニューにショートカットを作成</span></label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <div class="footer-left" id="modalLocateWrap">
+            インストール済みですか？ <button class="link-btn white" id="btnLocateModal">ゲームの場所を特定</button>
+          </div>
+          <div class="footer-actions">
+            <button class="ghost-btn" id="btnSaveOnly">設定のみ保存</button>
+            <button class="gold-btn" id="btnStartPrefetch">事前ダウンロード開始</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

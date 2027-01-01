@@ -1,0 +1,507 @@
+[
+  {
+    "id": "plateau",
+    "tier": 1,
+    "credit": "PLATEAU / MLIT Japan",
+    "homepage": "https://www.mlit.go.jp/plateau/open-data/",
+    "extent": [
+      122,
+      20,
+      155,
+      46.5
+    ],
+    "roles": [
+      "buildings",
+      "roads",
+      "bridges",
+      "rail",
+      "furniture",
+      "terrain",
+      "vegetation",
+      "water",
+      "land"
+    ],
+    "driver": "plateau"
+  },
+  {
+    "id": "3dbag",
+    "tier": 1,
+    "credit": "3DBAG / TU Delft & 3DGI",
+    "homepage": "https://docs.3dbag.nl/en/delivery/webservices/",
+    "extent": [
+      3.2,
+      50.65,
+      7.24,
+      53.6
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "bag"
+  },
+  {
+    "id": "de-nrw",
+    "tier": 1,
+    "credit": "Geobasis NRW",
+    "homepage": "https://www.opengeodata.nrw.de/",
+    "extent": [
+      5.8,
+      50.3,
+      9.5,
+      52.6
+    ],
+    "roles": [
+      "buildings",
+      "terrain"
+    ],
+    "driver": "nrw"
+  },
+  {
+    "id": "de-by",
+    "tier": 1,
+    "credit": "Bayerische Vermessungsverwaltung",
+    "homepage": "https://geodaten.bayern.de/opengeodata/OpenDataDetail.html?pn=lod2",
+    "extent": [
+      8.9,
+      47.2,
+      13.9,
+      50.65
+    ],
+    "roles": [
+      "buildings",
+      "terrain"
+    ],
+    "driver": "bavaria"
+  },
+  {
+    "id": "de-be",
+    "tier": 1,
+    "credit": "Geoportal Berlin",
+    "homepage": "https://gdi.berlin.de/",
+    "extent": [
+      13.05,
+      52.32,
+      13.8,
+      52.7
+    ],
+    "roles": [
+      "buildings",
+      "terrain"
+    ],
+    "driver": "berlin"
+  },
+  {
+    "id": "de-muc",
+    "tier": 1,
+    "credit": "Landeshauptstadt München",
+    "homepage": "https://opendata.muenchen.de/",
+    "extent": [
+      11.35,
+      48,
+      11.78,
+      48.29
+    ],
+    "roles": [
+      "buildings",
+      "terrain"
+    ],
+    "driver": "munich"
+  },
+  {
+    "id": "de-hh",
+    "tier": 1,
+    "credit": "Landesbetrieb Geoinformation Hamburg",
+    "homepage": "https://metaver.de/",
+    "extent": [
+      9.6,
+      53.36,
+      10.4,
+      53.77
+    ],
+    "roles": [
+      "buildings",
+      "terrain"
+    ],
+    "driver": "hamburg"
+  },
+  {
+    "id": "de-region",
+    "tier": 1,
+    "credit": "Land Brandenburg / LGB, GeoBasis-DE",
+    "homepage": "https://www.geoportal.de/",
+    "extent": [
+      5.7,
+      47,
+      15.1,
+      55.2
+    ],
+    "roles": [
+      "buildings",
+      "roads",
+      "bridges",
+      "rail",
+      "terrain",
+      "furniture"
+    ],
+    "driver": "brandenburg"
+  },
+  {
+    "id": "swissbuildings3d",
+    "tier": 1,
+    "credit": "© swisstopo / swissBUILDINGS3D",
+    "homepage": "https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-3-0-beta",
+    "extent": [
+      5.9,
+      45.7,
+      10.55,
+      47.9
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "swiss3d"
+  },
+  {
+    "id": "helsinki",
+    "tier": 1,
+    "credit": "Helsinki 3D / City of Helsinki",
+    "homepage": "https://hri.fi/data/en_GB/dataset/helsingin-3d-kaupunkimalli",
+    "extent": [
+      24.75,
+      60.06,
+      25.3,
+      60.32
+    ],
+    "roles": [
+      "buildings",
+      "mesh",
+      "terrain"
+    ],
+    "driver": "helsinki"
+  },
+  {
+    "id": "nyc",
+    "tier": 1,
+    "credit": "New York City / NYC 3-D Building Model",
+    "homepage": "https://maps.nyc.gov/download/3dmodel/",
+    "extent": [
+      -74.27,
+      40.47,
+      -73.68,
+      40.93
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "nyc"
+  },
+  {
+    "id": "sg-open",
+    "tier": 1,
+    "credit": "URA Master Plan 2014 Building / data.gov.sg",
+    "homepage": "https://data.gov.sg/",
+    "extent": [
+      103.5,
+      1.13,
+      104.15,
+      1.52
+    ],
+    "roles": [
+      "buildings",
+      "terrain",
+      "roads",
+      "rail",
+      "land",
+      "water"
+    ],
+    "driver": "singapore"
+  },
+  {
+    "id": "kr-open",
+    "tier": 1,
+    "credit": "Korea public data",
+    "homepage": "https://www.data.go.kr/",
+    "extent": [
+      124.5,
+      32,
+      132.1,
+      38.8
+    ],
+    "roles": [
+      "buildings",
+      "terrain",
+      "roads",
+      "rail",
+      "land",
+      "water"
+    ],
+    "driver": "import"
+  },
+  {
+    "id": "ign-topo",
+    "tier": 2,
+    "credit": "IGN France / BD TOPO",
+    "homepage": "https://geoservices.ign.fr/bdtopo",
+    "extent": [
+      -5.3,
+      41.25,
+      9.75,
+      51.3
+    ],
+    "roles": [
+      "buildings",
+      "roads",
+      "bridges",
+      "rail",
+      "land",
+      "water",
+      "vegetation"
+    ],
+    "driver": "ign"
+  },
+  {
+    "id": "ign-lidar",
+    "tier": 2,
+    "credit": "IGN France / LiDAR HD",
+    "homepage": "https://geoservices.ign.fr/lidarhd",
+    "extent": [
+      -5.3,
+      41.25,
+      9.75,
+      51.3
+    ],
+    "roles": [
+      "terrain",
+      "vegetation",
+      "buildings"
+    ],
+    "driver": "ign_lidar"
+  },
+  {
+    "id": "swissalti3d",
+    "tier": 2,
+    "credit": "© swisstopo / swissALTI3D",
+    "homepage": "https://www.swisstopo.admin.ch/en/height-model-swissalti3d",
+    "extent": [
+      5.9,
+      45.7,
+      10.55,
+      47.9
+    ],
+    "roles": [
+      "terrain"
+    ],
+    "driver": "swiss_dem"
+  },
+  {
+    "id": "usgs-3dep",
+    "tier": 2,
+    "credit": "U.S. Geological Survey / 3DEP",
+    "homepage": "https://www.usgs.gov/3d-elevation-program",
+    "extent": [
+      -179,
+      17,
+      -64,
+      72
+    ],
+    "roles": [
+      "terrain",
+      "buildings",
+      "vegetation"
+    ],
+    "driver": "usgs"
+  },
+  {
+    "id": "zoomstack",
+    "tier": 2,
+    "credit": "Ordnance Survey / OS Open Zoomstack",
+    "homepage": "https://www.ordnancesurvey.co.uk/products/os-open-zoomstack",
+    "extent": [
+      -8.8,
+      49.7,
+      2.2,
+      61.2
+    ],
+    "roles": [
+      "buildings",
+      "roads",
+      "rail",
+      "land",
+      "water",
+      "vegetation"
+    ],
+    "driver": "os"
+  },
+  {
+    "id": "ea-lidar",
+    "tier": 2,
+    "credit": "Environment Agency / LIDAR Composite DTM",
+    "homepage": "https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+    "extent": [
+      -6.6,
+      49.7,
+      2,
+      55.9
+    ],
+    "roles": [
+      "terrain",
+      "vegetation",
+      "buildings"
+    ],
+    "driver": "ea"
+  },
+  {
+    "id": "elvis",
+    "tier": 2,
+    "credit": "Geoscience Australia / ELVIS",
+    "homepage": "https://elevation.fsdf.org.au/",
+    "extent": [
+      112,
+      -45,
+      155,
+      -9
+    ],
+    "roles": [
+      "terrain",
+      "buildings",
+      "vegetation"
+    ],
+    "driver": "elvis"
+  },
+  {
+    "id": "linz",
+    "tier": 2,
+    "credit": "Toitū Te Whenua / LINZ",
+    "homepage": "https://data.linz.govt.nz/layer/121859-new-zealand-lidar-1m-dem/",
+    "extent": [
+      165,
+      -48,
+      179.99,
+      -33
+    ],
+    "roles": [
+      "terrain",
+      "buildings",
+      "vegetation"
+    ],
+    "driver": "linz"
+  },
+  {
+    "id": "overture",
+    "tier": 3,
+    "credit": "Overture Maps Foundation and contributors",
+    "homepage": "https://overturemaps.org/",
+    "extent": null,
+    "roles": [
+      "buildings",
+      "roads",
+      "bridges",
+      "rail",
+      "land",
+      "water",
+      "places",
+      "boundaries"
+    ],
+    "driver": "existing-overture"
+  },
+  {
+    "id": "osm",
+    "tier": 3,
+    "credit": "© OpenStreetMap contributors (ODbL)",
+    "homepage": "https://download.geofabrik.de/",
+    "extent": null,
+    "roles": [
+      "buildings",
+      "roads",
+      "bridges",
+      "rail",
+      "land",
+      "water",
+      "vegetation",
+      "furniture",
+      "places",
+      "boundaries"
+    ],
+    "driver": "geofabrik"
+  },
+  {
+    "id": "ms-buildings",
+    "tier": 3,
+    "credit": "Microsoft Global ML Building Footprints (ODbL)",
+    "homepage": "https://github.com/microsoft/GlobalMLBuildingFootprints",
+    "extent": null,
+    "roles": [
+      "buildings"
+    ],
+    "driver": "microsoft"
+  },
+  {
+    "id": "open-buildings",
+    "tier": 3,
+    "credit": "Google Open Buildings v3 (CC BY 4.0)",
+    "homepage": "https://sites.research.google/open-buildings/",
+    "extent": [
+      -118,
+      -57,
+      165,
+      41
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "open_buildings"
+  },
+  {
+    "id": "copernicus",
+    "tier": 4,
+    "credit": "Copernicus DEM GLO-30 / European Union, ESA",
+    "homepage": "https://registry.opendata.aws/copernicus-dem/",
+    "extent": null,
+    "roles": [
+      "terrain"
+    ],
+    "driver": "copernicus"
+  },
+  {
+    "id": "aw3d30",
+    "tier": 4,
+    "credit": "JAXA / ALOS World 3D (AW3D30), JAXA Earth API",
+    "homepage": "https://www.eorc.jaxa.jp/ALOS/en/aw3d30/",
+    "extent": null,
+    "roles": [
+      "terrain"
+    ],
+    "driver": "aw3d30"
+  },
+  {
+    "id": "srtm",
+    "tier": 4,
+    "credit": "SRTM / NASA USGS",
+    "homepage": "https://www.usgs.gov/centers/eros/science/usgs-eros-archive-digital-elevation-shuttle-radar-topography-mission-srtm",
+    "extent": [
+      -180,
+      -56,
+      180,
+      60
+    ],
+    "roles": [
+      "terrain"
+    ],
+    "driver": "srtm"
+  },
+  {
+    "id": "natural-earth",
+    "tier": 4,
+    "credit": "Natural Earth",
+    "homepage": "https://www.naturalearthdata.com/",
+    "extent": null,
+    "roles": [
+      "coast",
+      "land",
+      "water",
+      "boundaries",
+      "places"
+    ],
+    "driver": "natural_earth"
+  }
+]

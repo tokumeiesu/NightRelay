@@ -1,0 +1,5 @@
+#include "../Source/NightRelay/NRMapProjection.h"
+#include <cassert>
+#include <iostream>
+using namespace NRMapProjection;
+int main(){for(double lat:{-80.,-35.,0.,35.,80.})for(double lon:{-179.9,-90.,0.,139.7,179.9})for(double a:{-1.,0.,1.})for(double b:{-1.,0.,1.})for(double zoom:{0.,.1,4.,8.5,12.,14.}){auto p=forward(lat+a,wrap(lon+b),lat,lon);assert(p.z>0);double r=radius(300,zoom);auto q=inverse(p.x*r/r,p.y*r/r,lat,lon);assert(std::abs(q.lat-lat-a)<1e-8);assert(std::abs(wrap(q.lon-lon-b))<1e-8);}for(double zoom=0;zoom<14;zoom+=.01)assert(radius(300,zoom+.01)>radius(300,zoom));assert(forward(0,180,0,0).z<0);for(double lat:{-70.,0.,35.,70.})for(double lon:{-179.9,0.,179.9})for(double x:{-.2,0.,.2})for(double y:{-.1,0.,.1}){auto a=inverse(x,y,lat,lon);Geo c;assert(anchoredCenter(a,x*.5,y*.5,{lat,lon},c));auto b=forward(a.lat,a.lon,c.lat,c.lon);assert(std::hypot(b.x-x*.5,b.y-y*.5)<1e-7);}assert(fade(0)==0&&fade(.35)==1&&fade(.1)<fade(.2));std::cout<<"PASS shared globe projection / inverse / longitude wrap / continuous zoom\n";}

@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {volumes,composite} from './world-composite.mjs';
+import {colorHex,convert,vectorTile,APPEARANCE_VERSION} from './overture.mjs';
+import {tileCenter} from './window.mjs';import {sha} from './import-map.mjs';
+const t={z:14,x:14549,y:6452},p={z:17,x:t.x*8+4,y:t.y*8+4},s=40075016.68557849*Math.cos(tileCenter(t).lat*Math.PI/180)/2**14;
+const point=(u,v)=>[u*s/8,v*s/8];
+const square=(u,v,w=.1)=>[[u,v],[u+w,v],[u+w,v+w],[u,v+w]].map(q=>point(...q));
+const b=(ring,extras={})=>({ring,observedHeight:12,heightProvenance:'overture:height',...extras});
+const tagged=b(square(.2,.3),{facadeColor:'#AbC',roofColor:'#012345',roofShape:'pyramidal',roofHeight:3});
+const crossing=b(square(.9,.4,.15));
+let rows=[tagged,crossing,b(square(.1,.1),{observedHeight:undefined,height:6}),b(square(.1,.1),{minHeight:2}),b(square(.1,.1),{minFloor:2}),b(square(.1,.1),{heightProvenance:'fake'}),b(square(.1,.1),{observedHeight:Infinity})];
+let v=volumes(p,rows,'overture:height');assert.equal(v.length,2);assert.equal(v[0].facadeColor,'#aabbcc');assert.equal(v[0].roofColor,'#012345');assert.equal(v[0].pyramid,3);assert(v[1].ring.some(q=>q[0]>1));assert.equal(volumes({...p,x:p.x+1},rows,'overture:height').length,0);
+assert.equal(volumes(p,[b(square(.1,.1),{roofShape:'pyramidal',roofHeight:12})],'overture:height')[0].pyramid,0);
+assert.equal(volumes(p,[b([point(.1,.1),point(.4,.4),point(.1,.4),point(.4,.1)])],'overture:height').length,0);
+assert.equal(volumes(p,Array(100).fill(tagged),'overture:height').length,64);assert.equal(colorHex('red'),undefined);assert.equal(colorHex('#fff'),'#ffffff');assert.throws(()=>volumes({z:17,x:-1,y:0},rows,'overture:height'));
+const root=await mkdtemp(join(tmpdir(),'nr-composite-'));try{
+ let calls=0;const source='Fixture Overture source';let r=await composite(root,p,join(root,'out'),{load:async(_,key,opts)=>{assert.deepEqual(key,t);assert.equal(opts.allowNetwork,false);return {buildings:rows,source};},photo:async()=>{calls++;return {ready:true,attribution:'Fixture licensed image'};},base:async()=>{throw Error('unexpected');}});
+ assert(r.ready);assert.equal(r.buildings.length,2);assert.equal(r.image.grid,2);assert.equal(calls,1);assert.equal(r.source,source+' | Modelled openings / roof estimates');
+ r=await composite(root,p,join(root,'out'),{load:async()=>null,loadNC:async()=>null,photo:async()=>{throw Error('unexpected');}});assert(!r.ready);
+ r=await composite(root,p,join(root,'out'),{load:async()=>({buildings:rows,source}),photo:async()=>({ready:false}),base:async()=>{}});assert.equal(r.image.grid,0);
+ const c=tileCenter(t),deg=0.0001;const feature={type:'Feature',geometry:{type:'Polygon',coordinates:[[[c.lon,c.lat],[c.lon+deg,c.lat],[c.lon+deg,c.lat-deg],[c.lon,c.lat-deg],[c.lon,c.lat]]]},properties:{height:12,facade_color:'#fed',roof_color:'#334455',roof_shape:'pyramidal',roof_height:2}};
+ const empty={type:'FeatureCollection',features:[]},buildings={type:'FeatureCollection',features:[feature]};
+ const crowded=convert(t,{...buildings,features:[...Array(10000).fill({...feature,properties:{}}),feature]},empty);
+ assert.equal(crowded.buildings.length,10000);
+ assert.equal(crowded.buildings[0].observedHeight,12);
+ const converted=convert(t,buildings,empty);assert.equal(converted.buildings[0].facadeColor,'#ffeedd');assert.equal(converted.buildings[0].roofColor,'#334455');
+ // Region selects its actual source; never substitute a competing source with mismatched footprints.
+ const gba=await composite(root,p,join(root,'gba'),{preferred:'gba',load:async()=>({buildings:rows,source}),loadNC:async()=>buildings,photo:async()=>({ready:false}),base:async()=>{},loadSurvey:async()=>null,capture:async()=>null});
+ assert(gba.buildings.length>0&&gba.buildings.every(b=>b.provenance==='gba:height'));
+ const onlyOverture=await composite(root,p,join(root,'ov'),{preferred:'overture',load:async()=>({buildings:[],source}),loadNC:async()=>{throw Error('must not query GBA');},photo:async()=>({ready:false}),base:async()=>{},loadSurvey:async()=>null,capture:async()=>null});
+ assert.equal(onlyOverture.buildings.length,0);
+ await assert.rejects(composite(root,p,join(root,'bad'),{preferred:'unexpected'}));
+ const query=async(type)=>type==='building'?buildings:empty;
+ const fresh=await vectorTile(root,t,{query});assert.equal(fresh.appearanceVersion,APPEARANCE_VERSION);const f=join(root,'overture-vectors-v3',`14-${t.x}-${t.y}.json`),traffic=await readFile(f+'.traffic.json');
+ const old={...fresh,buildings:[],appearanceVersion:0};let buf=Buffer.from(JSON.stringify(old));await writeFile(f,buf);await writeFile(f+'.sha256',sha(buf));
+ let types=[];const upgraded=await vectorTile(root,t,{query:async(type)=>{types.push(type);return buildings;}});assert.deepEqual(types,['building']);assert.equal(upgraded.buildings[0].facadeColor,'#ffeedd');assert.deepEqual(await readFile(f+'.traffic.json'),traffic);
+ console.log('PASS patch ownership and boundary geometry, source height/color/pyramid, invalid rings, limits, imagery fallback, offline vector cache, building-only schema upgrade');
+}finally{await rm(root,{recursive:true,force:true});}

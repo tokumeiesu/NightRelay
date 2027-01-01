@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,rm,readFile,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {photogrammetry,validatePhotogrammetry,clippedTriangles} from './photogrammetry.mjs';
+import {composite} from './world-composite.mjs';
+const py=resolve(process.env.NR_TEST_PYTHON??process.env.NIGHTRELAY_GEO_PYTHON??'python3');
+process.env.NIGHTRELAY_GEO_PYTHON=py;process.env.NIGHTRELAY_CAPTURE_PYTHON=py;
+process.env.NIGHTRELAY_OFFLINE='1';
+const p={z:17,x:65536,y:65536},q={...p,x:p.x+1},root=await mkdtemp(resolve(tmpdir(),'nr-jgd-local-')),dir=resolve(root,'composite-capture');
+const no=async()=>null;
+try{
+ await mkdir(dir);
+ execFileSync(py,['-B',fileURLToPath(new URL('./test-cross-epoch-photo-fixture.py',import.meta.url)),dir,'two-only'],{timeout:18000});
+ const f=resolve(dir,'17-65536-65536.json'),a=JSON.parse(await readFile(f));
+ a.datum='JGD-orthometric-local-v1';
+ a.localGroundProof={method:'gsi-dem-heldout-v1',source:'GSI DEM1A',accepted:true,points:24,cells:8,medianM:.1,p90M:.4,xyP90M:.3,reprojectionP90Px:.2};
+ for(const c of a.views){c.captureDate='2025-04-27';c.poseFrame='WGS84-xy-JGD-height-lift';}
+ assert(validatePhotogrammetry(a,p));
+ assert(!validatePhotogrammetry({...a,datum:'WGS84-ellipsoid'},p));
+ assert(!validatePhotogrammetry({...a,localGroundProof:{...a.localGroundProof,p90M:2.01}},p));
+ assert(!validatePhotogrammetry({...a,views:[a.views[0],{...a.views[1],poseFrame:'ECEF'}]},p));
+ const visual={...a,visualOnly:true,localGroundProof:{...a.localGroundProof,method:'gsi-photo-visual-v1',accepted:false,medianM:3,p90M:4.5}};
+ assert(validatePhotogrammetry(visual,p));
+ assert(!validatePhotogrammetry({...visual,visualOnly:undefined},p));
+ assert(!validatePhotogrammetry({...visual,datum:'WGS84-ellipsoid'},p));
+ assert(!validatePhotogrammetry({...visual,localGroundProof:{...visual.localGroundProof,reprojectionP90Px:1.5}},p));
+ await writeFile(f,JSON.stringify(a));
+ const r=await photogrammetry(root,p);assert(r.scene?.faces.length>50,JSON.stringify({status:r.status,stats:r.stats}));
+ assert.equal(r.scene.datum,a.datum);assert.deepEqual(r.scene.localGroundProof,a.localGroundProof);
+ const o=await composite(root,p,resolve(root,'ok'),{photoFirst:true,load:no,loadNC:no,loadOutlines:no,loadWater:no,photo:no,base:no,loadSurvey:no,laser:no,capture:no,photoMesh:()=>photogrammetry(root,p,{readOnly:true})});
+ assert.equal(o.photogrammetry?.datum,a.datum);assert(o.photogrammetry.faces.length>50);
+ const tri=[[.97,.35,41,20,130,230],[1.014,.34,42,22,133,230],[.99,.40,41.6,27,127,220]];
+ const border=(f,u)=>[...new Set(f.flatMap(f=>f.slice(0,3)).filter(v=>v[0]===u).map(v=>JSON.stringify(v.slice(1,6))))].sort();
+ assert.deepEqual(border(clippedTriangles(tri,p),1),border(clippedTriangles(tri.map(([x,...tail])=>[x-1,...tail]),q),0));
+ assert.equal(border(clippedTriangles(tri,p),1).length,2);
+ console.log('PASS: local datum through actual synthetic stereo/compositor, strict datum/threshold rejection, identical clipped height/RGB across two tile boundaries; faces',o.photogrammetry.faces.length);
+}finally{await rm(root,{recursive:true,force:true});}

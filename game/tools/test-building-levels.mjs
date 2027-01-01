@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {fuse} from './plateau.mjs';
+import {volumes} from './world-composite.mjs';
+const g={id:'plateau:a',ring:[[-40,-30],[-30,-30],[-30,-20],[-40,-20]],height:12,observedHeight:12,heightProvenance:'plateau:measuredHeight'};
+const row=(id,dx=0)=>({id,ring:g.ring.map(([x,y])=>[x+dx,y]),floors:4,height:18,observedHeight:18,heightProvenance:'overture:height'});
+const run=(a=[row('overture:a')],b=[g])=>fuse({buildings:a,roads:[]},b,{patch:true}).buildings[0];
+const got=run();
+assert.equal(got.floors,4);assert.deepEqual(got.ring,g.ring);assert.equal(got.observedHeight,12);
+assert.equal(got.levelsSourceId,'overture:a');
+assert.equal(got.levelsProvenance,'overture:num_floors');
+assert.equal(run([row('different',2)]).floors,undefined);
+assert.equal(run([row('a'),row('duplicate',.3)]).floors,undefined);
+assert.equal(run([row('a')],[g,{...g,id:'plateau:b'}]).floors,undefined);
+assert.equal(run([row('a')],[{...g,floors:6}]).floors,6);
+assert.equal(run([{...row('a'),minFloor:2}]).floors,undefined);
+const app=volumes({z:17,x:65539,y:65539},[got],'plateau:measuredHeight')[0];
+assert.equal(app.floors,4);assert.equal(app.height,12);assert.equal(app.levelsSourceId,'overture:a');
+console.log('PASS measured footprint/height kept, exact single floor donor, ambiguities/upper floors rejected, compositor receipt');

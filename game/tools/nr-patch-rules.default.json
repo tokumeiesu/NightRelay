@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "revision": "2026.12.31-base",
+  "note": "Declarative local data-patch rules (no executable code).",
+  "disableSources": [],
+  "excludeIds": [],
+  "excludeBoxes": [],
+  "heightOverrides": {},
+  "altitudeOffsets": {},
+  "roadFlags": {}
+}

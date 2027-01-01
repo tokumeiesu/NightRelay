@@ -1,3 +1,0 @@
-import assert from 'node:assert/strict';import {mobilityNetwork} from './mobility-network.mjs';
-const f=(id,subtype,c,extra={})=>({id,geometry:{type:'LineString',coordinates:[[130,33],[130.001,33.001]]},properties:{subtype,class:c,...extra}});
-const n=mobilityNetwork({type:'FeatureCollection',features:[f('a','road','footway'),f('b','rail','rail'),f('c','water','ferry'),f('d','road','residential'),f('e','road','pedestrian',{road_flags:[{}]})]});assert.deepEqual(n.links.map(x=>x.mode),['walk','rail','water','walk']);assert.equal(n.links[0].walkPreview,true);assert.equal(n.links.at(-1).walkPreview,false);assert.ok(n.links.every(x=>!x.physicalSpawnAuthorized));console.log('PASS observed footpaths, rail and water, protected road exclusion');

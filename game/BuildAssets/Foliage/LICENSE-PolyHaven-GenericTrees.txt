@@ -1,5 +1,0 @@
-CC0 plant visual resources:
-Rico Cilliers / Poly Haven, Tree Small 02: https://polyhaven.com/a/tree_small_02
-Rico Cilliers and Rob Tuytel / Poly Haven, Pine Sapling Small: https://polyhaven.com/a/pine_sapling_small
-Asset license and terms: https://polyhaven.com/license
-The optimized meshes use original source PBR materials; unknown species use representative assets. These models are not surveys of individual real trees. The original Jacaranda asset remains species-restricted.

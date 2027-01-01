@@ -1,6 +1,0 @@
-#include "../Source/NightRelay/NRRoadPatch.h"
-#include <cassert>
-#include <iostream>
-using namespace NRRoadPatch;
-int main(){std::array<Sample,4> e={Sample{true,10,.99},Sample{true,10.05,.99},Sample{true,10,.99},Sample{true,9.95,.99}};
- auto hole=Evaluate({},e,10,.5,true,false);assert(hole.valid&&hole.hole&&std::abs(hole.z-10)<1e-9);auto bump=Evaluate({true,10.22,.9},e,10,.5,true,false);assert(bump.valid&&!bump.hole);assert(!Evaluate({true,11,.9},e,10,.5,true,false).valid);assert(!Evaluate({},e,10,.5,false,false).valid);assert(!Evaluate({},e,10,.5,true,true).valid);assert(!Evaluate({},e,10,2,true,false).valid);assert(Fillable({},e,10,.5,true,false).valid);assert(Fillable({true,9.8,.99},e,10,.5,true,false).valid);assert(!Fillable({true,10.2,.99},e,10,.5,true,false).valid);assert(!Fillable({true,9.5,.99},e,10,.5,true,false).valid);assert(!Fillable({true,9.8,.7},e,10,.5,true,false).valid);assert(!Fillable({true,9.8,.99},e,10,.5,true,true).valid);e[0].hit=false;assert(!Evaluate({},e,10,.5,true,false).valid);e[0]={true,10.3,.99};assert(!Evaluate({},e,10,.5,true,false).valid);std::cout<<"PASS bounded road surface repair / hole and depression candidate / slope and protection rejection\n";}

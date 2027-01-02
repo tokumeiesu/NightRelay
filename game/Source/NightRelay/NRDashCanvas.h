@@ -11,25 +11,25 @@
 namespace NRDash {
 using Tone = FLinearColor;
 
-// GTA 6 Vice / Sunset Noir palette with clear semantic color separation.
-inline const Tone Ink(.020f, .024f, .042f, .86f);
-inline const Tone Obsidian(.010f, .013f, .024f, .92f);
-inline const Tone White(.965f, .972f, .992f, 1.f);
-inline const Tone Muted(.640f, .695f, .785f, 1.f);
-inline const Tone Aqua(.173f, .902f, .847f, 1.f);      // Electric Cyan (Focus / GPS / Active)
-inline const Tone Rose(1.00f, .231f, .478f, 1.f);      // Vice Coral (Brand accent / Race)
-inline const Tone Safe(.173f, .898f, .608f, 1.f);      // Emerald (Health OK / Parked / Success)
-inline const Tone Danger(1.00f, .231f, .188f, 1.f);    // Signal Red (Heat / Damage / Empty / Quit)
-inline const Tone Lilac(.561f, .420f, 1.00f, 1.f);     // Violet Dusk (Home / Return / Tactical)
-inline const Tone Gold(1.00f, .690f, .231f, 1.f);      // Sunset Amber (Waypoint / Credits / Caution)
-inline const Tone Black(.004f, .006f, .014f, .95f);
-inline const Tone Glass(.032f, .040f, .068f, .72f);
-inline const Tone Card(.022f, .028f, .052f, .80f);
-inline const Tone CardRaised(.058f, .068f, .112f, .88f);
-inline const Tone Border(.92f, .95f, 1.0f, .14f);
-inline const Tone BorderBright(.96f, .97f, 1.0f, .28f);
-inline const Tone KeyBg(.10f, .12f, .18f, .90f);
-inline const Tone Glow(.0f, .0f, .0f, .45f);
+// Unified "Nocturnal Frosted Glass + Tactical Hairline Grid" palette (90-8-2 rule).
+inline const Tone Ink(.035f, .048f, .078f, .88f);
+inline const Tone Obsidian(.028f, .038f, .064f, .88f);
+inline const Tone White(.955f, .968f, .990f, 1.f);
+inline const Tone Muted(.645f, .700f, .785f, 1.f);
+inline const Tone Aqua(.290f, .871f, .871f, 1.f);      // Tactical Ice Teal
+inline const Tone Rose(1.00f, .302f, .369f, 1.f);      // Signal Coral
+inline const Tone Safe(.227f, .839f, .620f, 1.f);      // Protected Mint
+inline const Tone Danger(1.00f, .302f, .369f, 1.f);    // Signal Coral
+inline const Tone Lilac(.640f, .480f, .980f, 1.f);     // Soft Violet
+inline const Tone Gold(.941f, .761f, .294f, 1.f);      // Champagne Gold
+inline const Tone Black(.040f, .050f, .072f, .96f);
+inline const Tone Glass(.045f, .060f, .096f, .78f);
+inline const Tone Card(.038f, .052f, .086f, .84f);
+inline const Tone CardRaised(.072f, .095f, .148f, .90f);
+inline const Tone Border(1.0f, 1.0f, 1.0f, .11f);
+inline const Tone BorderBright(1.0f, 1.0f, 1.0f, .24f);
+inline const Tone KeyBg(.105f, .135f, .200f, .94f);
+inline const Tone Glow(.0f, .0f, .0f, .38f);
 
 struct Paint {
     AHUD& hud;
@@ -291,22 +291,25 @@ struct Paint {
         rrect(x, y, width, height, r, color, 10);
     }
 
-    // GTA 6 glassmorphism card rendered with single-pass SDF fill + border under Slate.
-    void card(float x, float y, float width, float height, float radius = 8.f,
+    // Frosted obsidian glass card with subtle drop shadow & crisp top hairline sheen.
+    void card(float x, float y, float width, float height, float radius = 10.f,
               Tone fill = Card, Tone borderColor = Border, bool sheen = true) const {
         if (bSlate) {
+            if (sheen && height >= 20.f) {
+                NRSlateHUD::AddRoundedBox(x * s, (y + 3.f) * s, width * s, height * s, radius * s,
+                    Tone(0.f, 0.f, 0.f, 0.28f), FLinearColor::Transparent, 0.f);
+            }
             NRSlateHUD::AddRoundedBox(x * s, y * s, width * s, height * s, radius * s, fill, borderColor, 1.0f * s);
             if (sheen && height >= 18.f) {
                 const float pad = FMath::Min(radius, width * .15f);
-                vgrad(x + pad, y + 1.f, width - pad * 2.f, FMath::Min(height * .34f, 18.f),
-                      Tone(1.f, 1.f, 1.f, .055f), Tone(1.f, 1.f, 1.f, 0.f));
+                line(x + pad, y + 1.f, x + width - pad, y + 1.f, Tone(1.f, 1.f, 1.f, .12f), 1.f);
             }
             return;
         }
         rrect(x, y, width, height, radius, fill, 10);
         if (sheen && height >= 18.f) {
             const float pad = FMath::Min(radius, width * .15f);
-            vgrad(x + pad, y + 1.f, width - pad * 2.f, FMath::Min(height * .36f, 20.f),
+            vgrad(x + pad, y + 1.f, width - pad * 2.f, FMath::Min(height * .32f, 16.f),
                   Tone(1.f, 1.f, 1.f, .05f), Tone(1.f, 1.f, 1.f, 0.f));
         }
         rframe(x, y, width, height, radius, borderColor, 1.f, 10);

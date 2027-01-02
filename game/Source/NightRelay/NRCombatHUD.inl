@@ -75,6 +75,15 @@ inline void Main(const Paint& D,const ANRCharacter& C,float Row){
     const float Right=D.w-25.f,At=Lens?D.h-55.f:Row+16.f;
     D.hgrad(Right-215,At-25,215,55,Fade(Black,.02),Fade(Black,.77));
     NRWeaponGlyph::Draw(D,K,Right-(Melee?57.f:148.f),At-6,Melee?1.16f:.88f,White);
+    if(A.Exchange.Active()){
+        const float Alpha=float(A.Exchange.Fraction());
+        const auto ChangeTint=A.bPendingPress?Gold:Aqua;
+        D.box(Right-190,At+17,181,2.5,Fade(White,.23));
+        D.box(Right-190,At+17,181*Alpha,2.5,ChangeTint);
+        if(!Melee)D.label(NRCombat::Label(K),Right-4,At-5,15,White,1,100,true,true);
+        D.arcRing(X,Y,12,13.5f,-PI*.5,-PI*.5+2.*PI*Alpha,Fade(ChangeTint,.86),32);
+        Award(D,C,Right,At+56.f);return;
+    }
     if(!Melee){
         const int32 Max=NRAction::Guns[K].capacity;
         const bool Low=Mag.ammo<=FMath::Max(1,Max/5);
@@ -104,9 +113,29 @@ inline void Main(const Paint& D,const ANRCharacter& C,float Row){
     }else{
         D.label(NRCombat::Label(K),Right-4,At+19,14,Aqua,1,158,true,true);
         if(A.Chain>0.&&A.HitCount>1)D.label(FString::Printf(TEXT("%d HIT"),A.HitCount),Right,At+53,21,Gold,1,0,true,true);
-        if(A.Slash.Guard>.2||A.Counter>0.){
-            D.arcRing(X,Y,49,52,2.48f,3.81f,A.Counter>0?Gold:Aqua,20);
-            D.label(A.Counter>0.?TEXT("反撃"):TEXT("ガード"),X,Y+68,13,A.Counter>0?Gold:Aqua,.5f,130,true,true);
+        const bool Able=C.GetStamina()>=8.f&&!A.Slash.Active();
+        if(A.Duel.ETA>=0.&&A.Counter<=0.){
+            const float Dir=float(FMath::DegreesToRadians(FRotator::NormalizeAxis(A.Duel.Yaw-C.GetControlRotation().Yaw)));
+            const float Extent=.14f+.57f*float(FMath::Clamp(A.Duel.ETA/.45,0.,1.));
+            const bool Facing=FMath::Cos(Dir)>.33;
+            const bool Timely=Facing&&Able&&A.Duel.ETA>=NRCombat::RaiseGuard&&A.Duel.ETA<=NRCombat::ParryTime;
+            const auto Tint=Timely?Aqua:Gold;
+            D.arcRing(X,Y,52,60,Dir-Extent,Dir+Extent,Fade(Black,.71),23);
+            D.arcRing(X,Y,54,58,Dir-Extent,Dir+Extent,Tint,23);
+            auto Point=[&](float Delta,float R){return FVector2D(X+FMath::Sin(Dir+Delta)*R,Y-FMath::Cos(Dir+Delta)*R);};
+            D.poly({Point(-.093f,63),Point(.093f,63),Point(0.,72)},Tint);
+            if(A.Slash.Guard<=.2&&!A.Slash.Active())
+                D.label(!Able?TEXT("スタミナ不足"):!Facing?TEXT("敵の方向を向く"):Timely?TEXT("右クリック  弾く"):TEXT("右長押し  ガード"),
+                    X,Y+86,13,Tint,.5f,216,true,true);
+        }
+        if(A.Counter>0.){
+            const float Remaining=float(FMath::Clamp(A.Counter/FMath::Max(A.Duel.Duration,.001),0.,1.));
+            D.arcRing(X,Y,46,54,2.44f,3.84f,Fade(Black,.79),22);
+            D.arcRing(X,Y,48,52,PI-.7f*Remaining,PI+.7f*Remaining,Able?Gold:Muted,22);
+            D.label(Able?TEXT("左クリック  反撃"):TEXT("スタミナ不足"),X,Y+71,14,Able?Gold:Muted,.5f,196,true,true);
+        }else if(A.Slash.Guard>.2){
+            D.arcRing(X,Y,47,50,PI-.58f*float(A.Slash.Guard),PI+.58f*float(A.Slash.Guard),Able?Aqua:Muted,18);
+            D.label(Able?TEXT("ガード"):TEXT("スタミナ不足"),X,Y+86,13,Able?Aqua:Muted,.5f,152,true,true);
         }
     }
     if(A.HitPulse>0.&&!A.HitWorld){

@@ -2,6 +2,7 @@
 // restricted HTTPS transport as region imports. Never query by place name.
 import {mkdir,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {landPage} from './atlas-land.mjs';
 import {VectorTile,Pbf} from './vector.mjs';
 import {atomic,tileAt} from './import-map.mjs';
 
@@ -22,8 +23,9 @@ function clip(a,b){
  }
  return [Math.round(a[0]+dx*low),Math.round(a[1]+dy*low),Math.round(a[0]+dx*high),Math.round(a[1]+dy*high)];
 }
-export function decodeGeography(bytes,tile){
+export function decodeGeography(bytes,tile,receiveLand=null){
  const {z,x,y}=tile,layers=new VectorTile(new Pbf(bytes)).layers;
+ if(receiveLand&&z>=8)receiveLand(landPage(layers,tile));
  const labels=[],ways=[],unique=new Set(),textKeys=new Set();
  function add(kind,q,label,weight=0){
   if(!label||labels.length>4500||!q||q[0]<0||q[0]>=EXT||q[1]<0||q[1]>=EXT)return;
@@ -66,7 +68,11 @@ export function decodeGeography(bytes,tile){
     }else if(roads.has(cls)){
      const major=cls==='motorway'||cls==='trunk';
      type=tube?8:major?6:7;priority=tube?0:major?3:5;
-     if(!tube&&(!major&&cls!=='primary'&&cls!=='secondary'||z<5))type=-1;
+     if(!tube&&!major&&cls!=='primary'&&cls!=='secondary'){
+      type=z>=13||z>=11&&cls==='tertiary'?11:-1;
+      priority=8;
+     }
+     if(!tube&&z<5)type=-1;
      kind=6;label=code(p);
     }else continue;
     if(name==='transportation_name')type=-1;
@@ -114,7 +120,7 @@ async function resolveTiles(get){
 }
 export async function atlasGeography(dir,lat,lon,level,bounds,{current,ready,lane,once}){
  if(!current())return;
- const z=Math.min(14,Math.max(0,level-(level<=6?2:1))),n=2**z;
+ const z=level>=14?14:Math.max(0,level-(level<=6?2:1)),n=2**z;
  const t=tileAt(Math.max(-84.99,Math.min(84.99,lat)),lon,z);
  const folder=resolve(dir,'map-atlas','geography-v1');
  await mkdir(folder,{recursive:true});
@@ -130,12 +136,14 @@ export async function atlasGeography(dir,lat,lon,level,bounds,{current,ready,lan
  let lookup;
  async function tile({x,y,k,rank}){
   if(!current())return;
-  const file=resolve(folder,k+'.json'),key='g-'+k;
+  const file=resolve(folder,k+'.json'),land=resolve(folder,k+'.land'),key='g-'+k;
   try{
    const s=await stat(file);
    if(s.isFile()&&s.size>45&&s.size<1500000){
+    const area=z>=8?await stat(land).catch(()=>null):null;
+    const complete=z<8||(area?.isFile()&&area.size>=16&&area.size<=624016&&(area.size-16)%13===0);
     if(current())ready(key);
-    if(offline||Date.now()-s.mtimeMs<TTL)return;
+    if(offline||(complete&&Date.now()-s.mtimeMs<TTL))return;
    }
   }catch{}
   if(!current()||offline)return;
@@ -145,15 +153,17 @@ export async function atlasGeography(dir,lat,lon,level,bounds,{current,ready,lan
   const url=pattern.replace('{z}',String(z)).replace('{x}',String(x)).replace('{y}',String(y));
   const raw=await get(url,HOST,8*1024*1024,8500);
   if(!current()||!raw.length)return;
-  const out=decodeGeography(raw,{z,x,y});
+  let fills;
+  const out=decodeGeography(raw,{z,x,y},data=>{fills=data;});
   if(current()){
+   if(fills)await atomic(land,fills);
    await atomic(file,Buffer.from(JSON.stringify(out)));
-   ready(key);
+   if(current())ready('u-'+k);
   }
  }
  // Two vector lanes leave room for orthophotos. An old view cannot keep
  // queuing tasks while the user pans.
  let index=0;
- async function worker(){while(current()&&index<Math.min(25,wanted.length)){const q=wanted[index++];try{await tile(q);}catch{}}}
+ async function worker(){while(current()&&index<Math.min(z===14?34:25,wanted.length)){const q=wanted[index++];try{await tile(q);}catch{}}}
  await Promise.all([worker(),worker()]);
 }

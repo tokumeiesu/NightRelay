@@ -25,7 +25,8 @@ struct FPlatform {
     // Sampled centreline of the platform, in the local forward frame.
     // Car doors, the edge treatment, stair landings and floor recovery use
     // the same curve. The centre of each coach is at rail-head level.
-    static constexpr double StepHeight=78.2;
+    int32 Grade=-100;
+    static constexpr double StepHeight=78.2,TrainClear=178.;
     struct FRow {FVector Center,Out;};
     TArray<FRow> Curve;
     FRow Section(double S)const{
@@ -38,6 +39,11 @@ struct FPlatform {
     FVector At(double S,double Across=0.,double Z=0.)const{
         const auto Row=Section(S);
         return Row.Center+Row.Out*Across+FVector::UpVector*Z;
+    }
+    FVector RailAt(double S)const{
+        if(!Underground)return Track+Facing*S;
+        const auto Row=Section(S);
+        return Row.Center-Row.Out*(Width*.5+TrainClear)-FVector::UpVector*StepHeight;
     }
     double Along(FVector P)const{
         double S=FMath::Clamp((P-Center)|Facing,-Half,Half);
@@ -118,7 +124,8 @@ struct FNetwork {
                 Index.FindOrAdd({U,V}).Add(Id);
     }
     bool Nearest(FVector2D XY,double Radius,FPin& Hit,FVector2D Aim=FVector2D::ZeroVector,
-                 int32 Tram=-1,int32 Metro=-1,double LastZ=DBL_MAX,int32 Layer=INDEX_NONE-99)const{
+                 int32 Tram=-1,int32 Metro=-1,double LastZ=DBL_MAX,int32 Layer=INDEX_NONE-99,
+                 int32 Buried=-1,bool ExactLevel=false,double VerticalTolerance=DBL_MAX)const{
         if(Spans.IsEmpty()||Radius<=0.)return false;
         const auto Lo=Bin(XY-FVector2D(Radius,Radius)),Hi=Bin(XY+FVector2D(Radius,Radius));
         const auto F=Aim.GetSafeNormal();
@@ -128,10 +135,14 @@ struct FNetwork {
             for(int32 Id:*Candidates){
                 const auto& S=Spans[Id];
                 if(Tram>=0&&int32(S.Tram)!=Tram)continue;
+                if(Buried>=0&&int32(S.Tunnel)!=Buried)continue;
+                if(ExactLevel&&Layer!=-100&&S.Grade!=Layer)continue;
+                if(Metro==1&&!S.Metro&&!S.Tunnel)continue;
                 const FVector2D A(S.A),D=FVector2D(S.B)-A;
                 const double T=FMath::Clamp(((XY-A)|D)/FMath::Max(1.,D.SizeSquared()),0.,1.);
                 const auto P=FMath::Lerp(S.A,S.B,T);
                 const double R=(FVector2D(P)-XY).Size();if(R>Radius)continue;
+                if(LastZ!=DBL_MAX&&FMath::Abs(LastZ-P.Z)>VerticalTolerance)continue;
                 const double Alignment=F.IsNearlyZero()?1.:(F|D.GetSafeNormal());
                 const double Error=R+(1.-FMath::Abs(Alignment))*FMath::Min(1820.,Radius*.57)
                     +(Metro>=0&&int32(S.Metro)!=Metro?Radius*.81:0.)
@@ -159,6 +170,38 @@ struct FNetwork {
                 const auto At=FMath::Lerp(S.A,S.B,T);
                 if(P.Z-43.>At.Z+412.||P.Z+RoomHeight<At.Z-42.)continue;
                 if(FVector::DistSquared2D(At,P)<Limit*Limit)return true;
+            }
+        }
+        return false;
+    }
+    // Sweep a complete span, including its clearance, against a sloping
+    // rectangular structure. Point samples alone miss diagonal crossings.
+    bool InPlatformWay(FVector A,FVector B,FVector Across,double HalfWidth,double Below,double Above)const{
+        if(Spans.IsEmpty())return false;
+        const auto Forward=(B-A).GetSafeNormal2D();
+        const double Length=FVector::Dist2D(A,B);
+        if(Length<.1||Forward.IsNearlyZero())return false;
+        const auto Side=Across.GetSafeNormal2D();
+        const FVector Pad(HalfWidth+186.);
+        const auto Lo=Bin(FVector2D(A.ComponentMin(B)-Pad)),Hi=Bin(FVector2D(A.ComponentMax(B)+Pad));
+        for(int32 X=Lo.X;X<=Hi.X;++X)for(int32 Y=Lo.Y;Y<=Hi.Y;++Y){
+            const auto* List=Index.Find(FIntPoint(X,Y));if(!List)continue;
+            for(int32 K:*List){
+                const auto& Rail=Spans[K];
+                const FVector P=Rail.A-A,D=Rail.B-Rail.A;
+                const double Margin=Rail.Tram?131.:155.;
+                double Start=0.,End=1.;
+                auto Clip=[&](double Base,double Rate,double Low,double High){
+                    if(FMath::Abs(Rate)<1.e-6)return Base>=Low&&Base<=High;
+                    const double First=(Low-Base)/Rate,Last=(High-Base)/Rate;
+                    Start=FMath::Max(Start,FMath::Min(First,Last));
+                    End=FMath::Min(End,FMath::Max(First,Last));
+                    return Start<=End;
+                };
+                if(!Clip(P|Forward,D|Forward,-Margin,Length+Margin)||
+                   !Clip(P|Side,D|Side,-HalfWidth-Margin,HalfWidth+Margin))continue;
+                const double Grade=(B.Z-A.Z)/Length;
+                if(Clip(P.Z-Grade*(P|Forward),D.Z-Grade*(D|Forward),-Below-408.,Above+36.))return true;
             }
         }
         return false;

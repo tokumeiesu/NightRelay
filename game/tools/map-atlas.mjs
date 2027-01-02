@@ -1,10 +1,12 @@
 // On-demand imagery. NASA GIBS is a low-resolution global fallback, not street imagery.
+import {isJapanPhoto} from './jp-photo-region.mjs';
 import {readFile,mkdir,stat,rm} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {get,sha,atomic,tileAt} from './import-map.mjs';
 import {jpegSize,tileCenter} from './window.mjs';
 import {sentinelTile} from './sentinel.mjs';
+import {sentinelView} from './sentinel-view.mjs';
 import {swiss,swissUrl} from './regional-photo.mjs';
 import {exportMSFS} from './msfs-runtime.mjs';
 import {readExternalPhoto} from './detail.mjs';
@@ -19,7 +21,7 @@ export {GSI};
 const base='https://gibs.earthdata.nasa.gov/wms/';
 export function globalUrl(){return base+'epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=BlueMarble_ShadedRelief_Bathymetry&STYLES=&SRS=EPSG:4326&BBOX=-180,-90,180,90&WIDTH=2048&HEIGHT=1024&FORMAT=image/jpeg';}
 export function groundUrl(t){return nasaGround(t);}
-export function japan(t){let p=tileCenter(t);return p.lat>=24&&p.lat<=46&&p.lon>=123&&p.lon<=146;}
+export function japan(t){let p=tileCenter(t);return isJapanPhoto(p.lat,p.lon);}
 export async function cachedJpeg(file,url,host,getBytes=get,dimensions){await mkdir(resolve(file,'..'),{recursive:true});let valid=b=>{let s=jpegSize(b);if(dimensions&&(s.w!==dimensions[0]||s.h!==dimensions[1]))throw Error('Unexpected image dimensions');};try{let s=await stat(file);if(s.size>8*1024*1024)throw Error('Size');let b=await readFile(file);if(sha(b)!==(await readFile(file+'.sha256','utf8')).trim())throw Error('SHA');valid(b);return false;}catch{let b=await getBytes(url,host,8*1024*1024);if(b.length>8*1024*1024)throw Error('Image budget');valid(b);await atomic(file,b);await atomic(file+'.sha256',sha(b));return true;}}
 // Bounds are supplied by the projected viewport. The library default remains
 // the original 3 x 3 neighborhood for offline callers and cache builders.
@@ -50,6 +52,11 @@ export async function atlas(lat,lon,z,dir,getBytes=get,viewport=null,control=nul
   // for those children while the shared producer is committing its receipt.
   const shared=z===18?once('shared-'+(c.x>>1)+'-'+(c.y>>1),()=>nearPhoto(dir,{z:17,x:c.x>>1,y:c.y>>1},null,{getBytes:priority(0) })).catch(warn):Promise.resolve();
   let external=null;
+  const missing=[],groups=new Map();
+  const notifyParent=p=>{
+   if(!current())return;
+   for(let i=0;i<4;i++)ready('18-'+(p.x*2+i%2)+'-'+(p.y*2+(i>>1)));
+  };
   async function tile({t,center,score}){
    const image=(file,url,host)=>fetchImage(file,url,host,[256,256],score);
    const key=t.z+'-'+t.x+'-'+t.y+'.jpg';
@@ -61,6 +68,10 @@ export async function atlas(lat,lon,z,dir,getBytes=get,viewport=null,control=nul
    if(t.z===18){
     if((t.x>>1)===(c.x>>1)&&(t.y>>1)===(c.y>>1))await shared;
     if(await sharedTile(dir,t))return;
+    if(control&&current()&&!swiss(t)&&!japan(t)&&((t.x>>1)!==(c.x>>1)||(t.y>>1)!==(c.y>>1))){
+     const p={z:17,x:t.x>>1,y:t.y>>1},k=p.x+'-'+p.y;
+     if(!groups.has(k))groups.set(k,{p,k,score});
+    }
    }
    if(t.z>=16){
     if(center){
@@ -76,22 +87,21 @@ export async function atlas(lat,lon,z,dir,getBytes=get,viewport=null,control=nul
     }
    }
    if(swiss(t)&&await image('swiss-'+key,swissUrl(t),'wmts.geo.admin.ch'))return;
-   if(japan(t)){
-    await image(key,'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/'+t.z+'/'+t.x+'/'+t.y+'.jpg','cyberjapandata.gsi.go.jp');
-    return;
-   }
+   if(japan(t)&&await image(key,'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/'+t.z+'/'+t.x+'/'+t.y+'.jpg','cyberjapandata.gsi.go.jp'))return;
+   if(!current())return;
    if(!center&&!control)return;
    if(t.z<=14&&ncEnabled()){ 
     try{if(await image('eox-'+key,eoxUrl(t),'tiles.maps.eox.at'))return;}catch(e){warn(e);}
    }
-   if(center&&t.z>=12)try{if(await sentinelTile(resolve(folder,'s2-'+key),t,{getBytes:priority(score+2)}))downloaded++;}catch(e){warn(e);}
+   if(control&&t.z>=12&&t.z<=14){missing.push({t,score});return;}
+   if(!control&&center&&t.z>=12)try{if(await sentinelTile(resolve(folder,'s2-'+key),t,{getBytes:priority(score+2)}))downloaded++;}catch(e){warn(e);}
   }
   const tasks=[];
   for(let dy=-north;dy<=south;dy++)for(let dx=-west;dx<=east;dx++){
    const t={z,x:(c.x+dx+n)%n,y:c.y+dy};
    if(t.y<0||t.y>=n)continue;
    const center=dx===0&&dy===0;
-   if(!center&&z>=8&&z<16&&!swiss(t)&&!japan(t)&&!(control&&z<=14&&ncEnabled()))continue;
+   if(!center&&z>=8&&z<16&&!swiss(t)&&!japan(t)&&!(control&&z<=14&&(z>=12||ncEnabled())))continue;
    tasks.push({t,center,score:dx*dx+dy*dy});
   }
   tasks.sort((a,b)=>a.score-b.score);
@@ -106,6 +116,25 @@ export async function atlas(lat,lon,z,dir,getBytes=get,viewport=null,control=nul
    }
   };
   await Promise.all([shared,temporal,...Array.from({length:Math.min(4,tasks.length)},pump)]);
+  if(current()&&missing.length){
+   const cells=missing.sort((a,b)=>a.score-b.score).map(q=>q.t);
+   downloaded+=await sentinelView(folder,cells,{current,get:priority(1.9),ready,warn}).catch(e=>{warn(e);return 0;});
+  }
+  // Limit the number of high-resolution community / national acquisitions
+  // while keeping the four children of each source frame together.
+  if(current()&&groups.size){
+   const nearby=[...groups.values()].sort((a,b)=>a.score-b.score).slice(0,12);
+   async function fill(){
+    while(current()&&nearby.length){
+     const {p,k,score}=nearby.shift();
+     try{
+      const hit=await once('shared-'+k,()=>nearPhoto(dir,p,null,{getBytes:priority(2.5+score)}));
+      if(hit?.ready)notifyParent(p);
+     }catch(e){warn(e);}
+    }
+   }
+   await Promise.all([fill(),fill()]);
+  }
  }
  await globe;
  return {downloaded,warnings};
@@ -123,7 +152,7 @@ async function liveAtlas(dir){
   active.set(key,p);return p;
  }
  const stop=()=>{closed=true;clearTimeout(idle);clearTimeout(delayed);network.stop();lines.close();process.stdin.pause();};
- function arm(){clearTimeout(idle);idle=setTimeout(stop,20000);}
+ function arm(){clearTimeout(idle);idle=setTimeout(stop,55000);}
  function submit(values,token=''){
   const [lat,lon,z,...bounds]=values,seq=++revision;
   clearTimeout(delayed);arm();
@@ -144,7 +173,7 @@ async function liveAtlas(dir){
    const low=z>=9&&z<=14?z-2:0;
    const jobs=[atlas(lat,lon,z,dir,getBytes,bounds,{current,once:currentOnce,ready,lane}),
       atlasGeography(dir,lat,lon,z,bounds,{current,once:currentOnce,ready,lane})];
-   if(low&&Math.abs(lat)<85&&(japan(tile)||swiss(tile)||ncEnabled()||low<=7)){
+   if(low&&Math.abs(lat)<85&&(japan(tile)||swiss(tile)||ncEnabled()||low<=7||low>=12)){
     // Paint an immediately reusable broad footprint, even after a rapid
     // five-step zoom. Lower-priority detail remains local to this viewport.
     const mid=tileAt(lat,lon,low);
@@ -163,7 +192,7 @@ async function liveAtlas(dir){
     jobs.push(atlas(lat,lon,14,dir,getBytes,parent,{current,once:currentOnce,ready,lane,parent:true}));
    }
    await Promise.allSettled(jobs);
-   if(current())process.stdout.write('D'+suffix+'\n');
+   if(current()){clearTimeout(idle);idle=setTimeout(stop,20000);process.stdout.write('D'+suffix+'\n');}
   };
   delayed=setTimeout(()=>run().catch(()=>{}),24);
  }

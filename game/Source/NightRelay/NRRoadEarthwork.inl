@@ -128,7 +128,7 @@ struct FGrader {
                         if(!Ch.bHasWater)continue;
                         if(Mid.X>Ch.North+3500.||Mid.X<Ch.South-3500.||
                            Mid.Y<FMath::Min(Ch.LeftN,Ch.LeftS)-3500.||Mid.Y>FMath::Max(Ch.RightN,Ch.RightS)+3500.)continue;
-                        bNearRiver=true;WaterSum+=Ch.WaterZ;++WaterCnt;
+                        bNearRiver=true;WaterSum+=Ch.At(Mid);++WaterCnt;
                         if(WaterCnt>=12)break;
                     }
                     if(WaterCnt>=12)break;

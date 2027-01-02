@@ -2,7 +2,8 @@
 // halo, and plain clipping primitives. Only AttachTerrain touches the world.
 // No worker dereferences the streaming maps or a game object after dispatch.
 struct ANRGameMode::FTerrainPacked {
-    FProcMeshSection Surface,Support;
+    FProcMeshSection Surface;
+    TSharedPtr<FWaterBuild> Water;
     TSharedPtr<NRFormation::FCells> Detail;
     bool bCarved=false;
 
@@ -11,7 +12,7 @@ struct ANRGameMode::FTerrainBake {
     int32 GridN,TileGrid,TileWidth,CenterX,CenterY,Section;
     double RegionSize,ReferenceHeight;
     bool bNear,Graded;
-    FString WorldDirectory;
+    FString WorldDirectory,WaterDatum;
     NRFormation::FSource Survey;
     NRFormation::FCells Cells;
     TSharedPtr<NRFormation::FCells> Detail;
@@ -25,7 +26,7 @@ struct ANRGameMode::FTerrainBake {
         :GridN(GM.GridN),TileGrid(GM.TileGrid),TileWidth(GM.TileWidth),CenterX(GM.CenterX),CenterY(GM.CenterY),
          Section(Id),RegionSize(GM.RegionSize),ReferenceHeight(GM.ReferenceHeight),bNear(Near),
          Graded(GM.GradedSections.Contains(Id)||GM.TransportSections.Contains(Id)||(Replacement&&Replacement->Owners.Contains(Id))),
-         WorldDirectory(WorldDir()),Survey(GM.RoadFormation?GM.RoadFormation->Source:NRFormation::FSource()),
+         WorldDirectory(WorldDir()),WaterDatum(GM.TerrainDatum),Survey(GM.RoadFormation?GM.RoadFormation->Source:NRFormation::FSource()),
          Datum(GM.CollisionHeights.Num()==GM.Heights.Num()?GM.CollisionHeights:GM.Heights),
          VerifiedTunnelCuts(GM.VerifiedTunnelCuts),RiverRoadSupports(GM.RiverRoadSupports){
         if(!GM.bTunnelLocalGeo)Relief=GM.OpenSurveys.FindRef(Id);
@@ -68,9 +69,7 @@ struct ANRGameMode::FTerrainBake {
         FTerrainPacked Packed;
         if(bWorker)Packed.Detail=Detail=Refine();
         #include "NRTerrainGeometry.inl"
-        FNRMeshData::Pack(MoveTemp(Data),Packed.Surface,bNear&&BridgeSupport.I.IsEmpty());
-        FNRMeshData::Pack(MoveTemp(BridgeSupport),Packed.Support,bNear);
-        Packed.Support.bSectionVisible=false;
+        FNRMeshData::Pack(MoveTemp(Data),Packed.Surface,bNear);
         return Packed;
     }
 };
@@ -117,11 +116,12 @@ UProceduralMeshComponent* ANRGameMode::AttachTerrain(FTerrainPacked& Packed,int3
     auto* M=NewObject<UProceduralMeshComponent>(Holder);Holder->SetRootComponent(M);Holder->AddInstanceComponent(M);
     M->SetCanEverAffectNavigation(false);M->SetCastShadow(false);M->SetCollisionProfileName(TEXT("BlockAll"));
     M->ComponentTags.Add(TEXT("NRDriveTerrain"));
+    M->ComponentTags.Add(TEXT("NRGroundTerrain"));
     M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetVisibility(!bStaged);M->RegisterComponent();
     M->bUseAsyncCooking=bStaged&&bNear;
+    if(Packed.Water)StagedWater.Add(M,MoveTemp(Packed.Water));
     if(Packed.Detail)NewOpenHeights.Add(M,MoveTemp(Packed.Detail));
     M->SetProcMeshSection(0,Packed.Surface);
-    if(!Packed.Support.ProcIndexBuffer.IsEmpty())M->SetProcMeshSection(1,Packed.Support);
     if(SurfaceMaterial)M->SetMaterial(0,SurfaceMaterial);
     UE_LOG(LogTemp,Display,TEXT("NightRelay terrain tile built | section %d near=%d verts=%d tris=%d async=%d"),
         Section,int32(bNear),Packed.Surface.ProcVertexBuffer.Num(),Packed.Surface.ProcIndexBuffer.Num()/3,int32(bStaged));

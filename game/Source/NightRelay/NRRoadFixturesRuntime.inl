@@ -565,6 +565,7 @@ void ANRGameMode::TickMappedRoadFixtures(APawn* Pawn){
     // Resolve at the actual post, not the centerline, player's elevation or
     // original DEM. Reject roofs, traffic, shadows and inactive replacement meshes.
     auto Footing=[&](const FVector& XY,double Expected,bool Upper,FVector& P,double& Normal){
+        if(!FMath::IsFinite(Expected))return false;
         FCollisionQueryParams Local=Query;
         const double Search=bEarthPreview?1800.:Upper?93.:208.;
         const FVector At(XY.X,XY.Y,Expected),Rise(0.,0.,Search);
@@ -575,7 +576,9 @@ void ANRGameMode::TickMappedRoadFixtures(APawn* Pawn){
             const bool Surface=bEarthPreview?Hit.GetActor()==EarthTerrain.Get():
                 Source->ComponentHasTag(TEXT("NRDriveTerrain"))||Source->ComponentHasTag(TEXT("NRRoadDeck"))||
                 Source->ComponentHasTag(TEXT("NRGroundPaving"))||Source->ComponentHasTag(TEXT("NRStreetWalk"));
-            if(Surface&&Source->IsVisible()&&!Source->ComponentHasTag(TEXT("NRRoadDraft"))&&
+            if(Surface&&Source->IsVisible()&&Hit.GetActor()&&!Hit.GetActor()->IsHidden()&&
+               Source->GetCollisionEnabled()!=ECollisionEnabled::NoCollision&&
+               !Source->ComponentHasTag(TEXT("NRRoadDraft"))&&
                !Hit.bStartPenetrating&&FMath::IsFinite(Hit.ImpactNormal.Z)&&Hit.ImpactNormal.Z>=.73&&
                !Hit.ImpactPoint.ContainsNaN()){
                 Normal=Hit.ImpactNormal.Z;P=Hit.ImpactPoint;return true;

@@ -100,6 +100,25 @@ struct FHouse {
         if(Edge!=Plan.Front||Plan.Shared(Edge))return INDEX_NONE;
         return FMath::Clamp(FMath::FloorToInt(Count*(Reverse?1.-Plan.U:Plan.U)),0,Count-1);
     }
+    void ProjectOpenings(const NROpenings::FReservations& Nearby){
+        if(Base.Num()<3||Base.Num()!=Cornice.Num())return;
+        Nearby.Within(Center,Radius,[&](const auto& Owner,const auto& Cut){
+            for(int32 I=0;I<Base.Num();++I){
+                const int32 Next=(I+1)%Base.Num();
+                const auto& A=Base[Reverse?Next:I];const auto& B=Base[Reverse?I:Next];
+                if(FMath::Min(A.Z,B.Z)>Cut.Center.Z+Cut.Height+20.||
+                    FMath::Max(Cornice[I],Cornice[Next])+12.<Cut.Center.Z-Cut.Threshold)continue;
+                const auto Axis=(B-A).GetSafeNormal2D();
+                const double Cos=FMath::Abs(Axis|Cut.Across);
+                if(Cos<.941)continue;
+                const double Mid=(Cut.Center-A)|Axis,HalfWidth=Cut.Half*Cos+7.;
+                if(Mid+HalfWidth<0.||Mid-HalfWidth>FVector::Dist2D(A,B))continue;
+                if(FMath::Abs((Cut.Center-A)|FVector::CrossProduct(Axis,FVector::UpVector))>29.)continue;
+                if(ShopSpaces.ContainsByPredicate([&](const auto& Old){return Old.Side==I&&Old.Actor==Owner;}))continue;
+                ShopSpaces.Add({Owner,I,Mid-HalfWidth,Mid+HalfWidth,Cut});
+            }
+        });
+    }
     // All intervals are measured along the exterior-facing edge, with absolute
     // finished heights. Snapshot rows intentionally have their weak actors reset.
     bool Reserved(int32 Edge,double L,double R,double Bottom,double Top,bool IncludeDesign)const{

@@ -1,6 +1,7 @@
 // Centre lines and structure flags come from the regional vector layer.
 // Elevations are offsets above the corrected DEM. Art detail is an estimate.
 #include "NRSurfaceOwnership.inl"
+#include "NRRoadClearSpace.inl"
 namespace NRRoadRuntime {
 struct FSpan {
     FVector2D A{},B{},LeftJoint{},RightJoint{};
@@ -201,6 +202,12 @@ struct FBatch {
     }
     TArray<FContactRun> AsphaltRuns,ConcreteRuns;
 #endif
+    // Initial page and re-grading replay use one publication path.
+    void ConformGround(NRCorridorGraph::FState& Network){
+        if(Network.bBuilt&&!Asphalt.I.IsEmpty())NRSheet::Resolve(Asphalt,Network.Paved,3.,false);
+        NRPassage::Trim(Barrier,Network.Driving);
+        NRPassage::Trim(Trim,Network.Driving);
+    }
     bool HasFaces()const{return !Asphalt.I.IsEmpty()||!Concrete.I.IsEmpty()||!Barrier.I.IsEmpty()||!Trim.I.IsEmpty()||!Paint.I.IsEmpty();}
     int32 Count()const{return Asphalt.V.Num()+Concrete.V.Num()+Trim.V.Num()+Barrier.V.Num()+Paint.V.Num();}
     UProceduralMeshComponent* Publish(UWorld* World,UMaterialInterface* SurfaceMat,bool Physics,UMaterialInterface* AsphaltMaterial=nullptr){
@@ -1218,7 +1225,7 @@ void ANRGameMode::BuildRoadBatch(FObjectTile& Tile,TSharedPtr<FJsonValue> Priori
             const auto& C=Chs[CI];
             if(Pt.X>C.North||Pt.X<C.South)continue;
             const double V=FMath::Clamp((C.North-Pt.X)/FMath::Max(1.,C.North-C.South),0.,1.);
-            if(Pt.Y>=FMath::Lerp(C.LeftN,C.LeftS,V)&&Pt.Y<=FMath::Lerp(C.RightN,C.RightS,V)){OutWaterZ=C.WaterZ;return true;}
+            if(Pt.Y>=FMath::Lerp(C.LeftN,C.LeftS,V)&&Pt.Y<=FMath::Lerp(C.RightN,C.RightS,V)){OutWaterZ=C.At(Pt);return true;}
         }
         return false;
     };
@@ -1562,8 +1569,7 @@ void ANRGameMode::BuildRoadBatch(FObjectTile& Tile,TSharedPtr<FJsonValue> Priori
         Batch.NoteContact(Road,TEXT("walk-surface"),StartConcrete,Batch.Concrete.I.Num(),Batch.ConcreteRuns);
 #endif
     }
-    if(CorridorGraph.bBuilt&&!SurfaceBatch.Asphalt.I.IsEmpty())
-        NRSheet::Resolve(SurfaceBatch.Asphalt,CorridorGraph.Paved,3.,false);
+    SurfaceBatch.ConformGround(CorridorGraph);
     if(auto* Mesh=SurfaceBatch.Publish(GetWorld(),SurfaceMaterial,true,CityAsphaltMaterial.Get())){
         Mesh->ComponentTags.AddUnique(TEXT("NRDriveTerrain"));
         TrafficRuntime.LaneDecks().PublishParapets(Mesh,SurfaceBatch.Parapets);
@@ -1584,6 +1590,8 @@ void ANRGameMode::BuildRoadBatch(FObjectTile& Tile,TSharedPtr<FJsonValue> Priori
             // Defer PavingGeneration bump until the tile completes so StreetScenery & RoadFixtures never thrash mid-stream.
         }
     }else if(Tile.Replacement&&SurfaceBatch.HasFaces())Tile.Replacement->Failed=true;
+    NRPassage::Trim(DeckBatch.Barrier,CorridorGraph.Driving);
+    NRPassage::Trim(DeckBatch.Trim,CorridorGraph.Driving);
     if(auto* Mesh=DeckBatch.Publish(GetWorld(),SurfaceMaterial,true,CityAsphaltMaterial.Get())){
         TrafficRuntime.LaneDecks().PublishParapets(Mesh,DeckBatch.Parapets);
         Mesh->ComponentTags.Add(TEXT("NRRoadDeck"));

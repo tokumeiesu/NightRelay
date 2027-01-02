@@ -16,12 +16,62 @@
       "bridges",
       "rail",
       "furniture",
+      "tunnels",
+      "interiors",
       "terrain",
       "vegetation",
       "water",
       "land"
     ],
     "driver": "plateau"
+  },
+  {
+    "id": "nyc-outline",
+    "tier": 1,
+    "credit": "City of New York / NYC Open Data — Building Footprints",
+    "homepage": "https://data.cityofnewyork.us/City-Government/Building-Footprints/5zhs-2jue",
+    "extent": [
+      -74.27,
+      40.47,
+      -73.68,
+      40.93
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "nyc_records"
+  },
+  {
+    "id": "paris-bati",
+    "tier": 2,
+    "credit": "Ville de Paris / Paris Data — Volumes bâtis",
+    "homepage": "https://opendata.paris.fr/explore/assets/volumesbatisparis/",
+    "extent": [
+      2.22,
+      48.81,
+      2.48,
+      48.91
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "city_export"
+  },
+  {
+    "id": "ca-vancouver",
+    "tier": 3,
+    "credit": "Contains information licensed under the Open Government Licence – Vancouver. City of Vancouver, 2015 building footprints.",
+    "homepage": "https://opendata.vancouver.ca/explore/dataset/building-footprints-2015/",
+    "extent": [
+      -123.231,
+      49.19,
+      -123.016,
+      49.32
+    ],
+    "roles": [
+      "buildings"
+    ],
+    "driver": "city_export"
   },
   {
     "id": "3dbag",

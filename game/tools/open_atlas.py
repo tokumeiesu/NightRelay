@@ -13,6 +13,7 @@ for directory in [Path(sys.executable).resolve().parents[2]/'OpenEarth479'/'pyth
 os.environ.update(PROJ_NETWORK='OFF',GDAL_NUM_THREADS='1',PYTHONDONTWRITEBYTECODE='1',OPENBLAS_NUM_THREADS='1',
                   OMP_NUM_THREADS='1',GDAL_VRT_ENABLE_PYTHON='NO',GDAL_PAM_ENABLED='NO')
 from open_tile import Tile,SOURCES,dumps,write,clean,numeric
+from open_coverage import eligible, read_priorities, score, summarize
 from open_relief import compose
 from open_import import one,local_sources,sweep_stale_osmium_dirs
 from open_remote import DRIVERS,Anonymous,attempt
@@ -23,11 +24,6 @@ def read(file):
         if file.stat().st_size>46000000:return {}
         return json.loads(file.read_bytes())
     except Exception:return {}
-def rank(q):
-    # Buildings without any height or geometric evidence must not erase a
-    # measured lower-tier volume. Attribute fusion handles those outlines.
-    return (q.get('openTier',9),-q.get('openLOD',0),-int('openShape' in q),
-            -int('observedHeight' in q),int(q.get('openAncestor',False)),q.get('openError',0.),-q.get('openYear',0))
 def shape_key(obj,role):
     # Preserve separate versions until per-footprint adjudication; tile-local
     # feature IDs in third-party assets are not necessarily globally unique.
@@ -43,7 +39,7 @@ def order(tile,role,old):
     vals={}
     for item in getattr(tile,role)+old.get(role,[]):
         k=shape_key(item,role)
-        if k not in vals or rank(item)<rank(vals[k]):vals[k]=item
+        if k not in vals or score(tile,role,item)<score(tile,role,vals[k]):vals[k]=item
     def dist(q):
         if role=='buildings':p=q['ring'][0]
         elif role=='indoor':p=q['xy']
@@ -51,7 +47,7 @@ def order(tile,role,old):
         elif 'geo' in q:p=tile.to_local(*q['geo'])
         else:return 0
         return math.dist(p,tile.focus)
-    return sorted(vals.values(),key=lambda item:(*rank(item),dist(item)))
+    return sorted(vals.values(),key=lambda item:(*score(tile,role,item),dist(item)))
 def retain_relief(tile,old):
     q=old.get('terrain') or {}
     if not q or not q.get('sources'):return
@@ -107,7 +103,8 @@ def publish(tile,old,complete,receipt,patch_rules=None):
         quality=os.getenv('NIGHTRELAY_QUALITY','medium').strip().lower(),
         credits={**old.get('credits',{}),**tile.credits})
     # A scene can be visually complete while an upstream archive is still advancing.
-    data['queueVersion']=2
+    data['queueVersion']=3
+    data['priorities']=getattr(tile,'priorities',{})
     data['nextFetch']=getattr(tile,'next_fetch',int(time.time())+1800)
     data['notices']=list(getattr(tile,'notices',{}).values())[:96]
     # A JSON scene contains references, never binary meshes or raw survey
@@ -129,12 +126,13 @@ def publish(tile,old,complete,receipt,patch_rules=None):
     except Exception:
         pass
     data['terrain']=attempt(tile,lambda:compose(tile)) or old.get('terrain')
-    data['cityRevision']=hashlib.sha256(dumps(data['buildings'])).hexdigest()[:24]
-    data['roadRevision']=hashlib.sha256(dumps(data['roads'])).hexdigest()[:24]
-    data['revision']=hashlib.sha256(dumps([data[k] for k in ('buildings','roads','features','assets','places','terrain','credits','notices','patchRevision')])).hexdigest()[:24]
+    data['coverage']=summarize(data)
+    data['cityRevision']=hashlib.sha256(dumps([data['buildings'],data['priorities'].get('buildings')])).hexdigest()[:24]
+    data['roadRevision']=hashlib.sha256(dumps([data['roads'],[data['priorities'].get(r) for r in ('roads','rail','bridges','tunnels')]])).hexdigest()[:24]
+    data['revision']=hashlib.sha256(dumps([data[k] for k in ('buildings','roads','features','assets','places','terrain','credits','notices','patchRevision','priorities')])).hexdigest()[:24]
     folder=tile.path
     write(folder/'sources.json',dumps(dict(bounds=tile.bounds,read=tile.by_source,credit=data['credits'],notices=data['notices'],
-        catalog=tile.catalog[:400],fallback=tile.report,attempts=receipt,patchRevision=data.get('patchRevision'),patchStats=patch_stats,quality=data['quality'])))
+        coverage=data['coverage'],priorities=data['priorities'],catalog=tile.catalog[:400],fallback=tile.report,attempts=receipt,patchRevision=data.get('patchRevision'),patchStats=patch_stats,quality=data['quality'])))
     if tile.structures:
         archive=read(folder/'structures.json')
         if archive.get('tile')!=data['tile']:archive={}
@@ -146,12 +144,22 @@ def publish(tile,old,complete,receipt,patch_rules=None):
 def assemble(args):
     tile=Tile(args.world,args.x,args.y,args.lat,args.lon,args.seconds,args.offline)
     tile.folder.mkdir(parents=True,exist_ok=True)
+    tile.priorities=read_priorities(tile.folder,SOURCES,tile.bounds)
     attempt(tile,lambda:sweep_stale_osmium_dirs(tile.folder))
     old=read(tile.path/'atlas.json') if not args.replace else {}
     if old.get('schema')!=1 or old.get('tile')!=dict(z=14,x=tile.x,y=tile.y):old={}
     attempt(tile,lambda:retain_relief(tile,old))
     net=Anonymous(tile,args.megabytes<<20)
     receipts=old.get('receipts',{})
+    if old.get('queueVersion')!=3:
+        # Revisit PLATEAU and newly enabled adapters immediately. Keep
+        # working offline meshes and all unrelated import checkpoints.
+        for key in ('plateau','kr-open'):
+            receipts.pop(key,None)
+    if old.get('priorities',{})!=tile.priorities:
+        for role,items in tile.priorities.items():
+            if old.get('priorities',{}).get(role)!=items:
+                for source in items:receipts.pop(source,None)
     tile.notices={n.get('key'):n for n in old.get('notices',[]) if isinstance(n,dict)}
     try:
         import open_patch
@@ -175,7 +183,7 @@ def assemble(args):
         pending.append((src,path,opt,sig))
     todo=[]
     for src,source in SOURCES.items():
-        if src not in selected or source['driver'] not in DRIVERS or not tile.intersects(source['extent']):continue
+        if src not in selected or source['driver'] not in DRIVERS or not eligible(tile,source):continue
         if args.local:continue
         record=receipts.get(src,{})
         if not args.force and record.get('next',0)>now and not (args.manual and record.get('partial')):continue
@@ -184,7 +192,8 @@ def assemble(args):
         # Elevation and small-area city assets are loaded before worldwide
         # footprint backfills; timeouts rotate to the next unvisited layer.
         prior={'aw3d30':3.6,'copernicus':2.6,'osm':3.7,'natural-earth':3.9,'srtm':4.2}
-        return (int(bool(receipts.get(src,{}).get('partial'))),
+        preference=min((v.index(src) for v in tile.priorities.values() if src in v),default=64)
+        return (int(bool(receipts.get(src,{}).get('partial'))),preference,
                 prior.get(src,SOURCES[src]['tier']),receipts.get(src,{}).get('last',0))
     todo.sort(key=priority)
     # Give new inputs a turn before resuming a slow, previously visited file.
@@ -238,7 +247,7 @@ def assemble(args):
     tile.deadline=tile.end
     # Keep resumable offsets even if the import folder has hundreds of files.
     queued=sorted(receipts.items(),key=lambda r:(bool(r[1].get('partial')),r[1].get('last',0)))
-    active={k for k,v in SOURCES.items() if v['driver'] in DRIVERS and tile.intersects(v['extent']) and not args.local}
+    active={k for k,v in SOURCES.items() if k in selected and v['driver'] in DRIVERS and eligible(tile,v) and not args.local}
     active.update(k for k in local_ids if not receipts.get(k,{}).get('done'))
     due=[receipts.get(k,{}).get('next',0) for k in active]
     tile.next_fetch=now+20 if deferred else max(now+20,min(due,default=now+3600))

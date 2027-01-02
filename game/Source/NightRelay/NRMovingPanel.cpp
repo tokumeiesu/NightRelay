@@ -1,4 +1,7 @@
 #include "NRMovingPanel.h"
+#include "NRGameMode.h"
+#include "NRHardware.h"
+#include "Engine/World.h"
 #include "Engine/StaticMesh.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -258,9 +261,18 @@ namespace NRPanel {
 USceneComponent* FactoryDoor(AActor* Vehicle){
     if(!Vehicle)return nullptr;
     TInlineComponentArray<USceneComponent*> List;Vehicle->GetComponents(List);
-    for(auto* C:List)if(C&&C!=Vehicle->GetRootComponent()&&C->Mobility==EComponentMobility::Movable&&
-        (C->ComponentHasTag(TEXT("NRDriverDoor"))||C->ComponentHasTag(TEXT("NRSlidingDoor"))||
-         C->GetName().Contains(TEXT("Door_FL"))))return C;
+    const auto* GM=Vehicle->GetWorld()->GetAuthGameMode<ANRGameMode>();
+    const bool Right=GM&&GM->RightHandCab();
+    USceneComponent* Preferred=nullptr;USceneComponent* Opposite=nullptr;
+    for(auto* C:List)if(C&&C!=Vehicle->GetRootComponent()&&C->Mobility==EComponentMobility::Movable){
+        if(C->ComponentHasTag(TEXT("NRDriverDoor")))return C;
+        const FString N=C->GetName();
+        if(!C->ComponentHasTag(TEXT("NRSlidingDoor"))&&!N.Contains(TEXT("Door_FL"))&&!N.Contains(TEXT("Door_FR")))continue;
+        const auto Offset=Vehicle->GetActorTransform().InverseTransformPosition(C->GetComponentLocation());
+        const bool R=FMath::Abs(Offset.Y)>14.?Offset.Y>0.:N.Contains(TEXT("Door_FR"));
+        if(R==Right)Preferred=C;else Opposite=C;
+    }
+    if(Preferred||Opposite)return Preferred?Preferred:Opposite;
     return nullptr;
 }
 void FVehicleOverlay::Show(bool On){
@@ -302,12 +314,15 @@ TSharedPtr<FVehicleOverlay> Prepare(USkeletalMeshComponent* Body,bool Shuttle){
     const double At=Bound.GetCenter().X+Length*(Shuttle?.343:.033);
     const double Half=Shuttle?60.:FMath::Clamp(Length*.12,45.,66.);
     const double Left=Bound.Min.Y,Z=Bound.Min.Z;
+    const auto* Region=Body->GetWorld()->GetAuthGameMode<ANRGameMode>();
+    const bool Right=Region&&Region->RightHandCab();
+    const double Outside=Right?Bound.Max.Y:Left,Inward=Right?-1.:1.;
     Gate->Stroke=Half*2.+5.;
-    Gate->Outside={At+(Shuttle?1.:-1.)*(Half-17.),Left-5.,Z+(Shuttle?115.:89.)};
-    Gate->Chair={At-5.,Left+Width*.277,Z+(Shuttle?72.:12.)};
-    const FBox Door(FVector(At-Half,Left-4.,Z+(Shuttle?31.:19.)),
-                    FVector(At+Half,Left+Width*.245,FMath::Min(Bound.Max.Z-6.,Z+(Shuttle?258.:147.))));
-    Gate->Hinge=FVector(Door.Max.X,Left+3.,Door.GetCenter().Z);
+    Gate->Outside={At+(Shuttle?1.:-1.)*(Half-17.),Outside-5.*Inward,Z+(Shuttle?115.:89.)};
+    Gate->Chair={At-5.,Outside+Width*.277*Inward,Z+(Shuttle?72.:12.)};
+    const FBox Door(FVector(At-Half,Right?Outside-Width*.245:Outside-4.,Z+(Shuttle?31.:19.)),
+                    FVector(At+Half,Right?Outside+4.:Outside+Width*.245,FMath::Min(Bound.Max.Z-6.,Z+(Shuttle?258.:147.))));
+    Gate->Hinge=FVector(Door.Max.X,Outside+3.*Inward,Door.GetCenter().Z);
     auto* Cut=Part(Body);Gate->Skin=Cut;auto* Actor=Body->GetOwner();
     int32 K=0;
     for(const auto& S:L.RenderSections){
@@ -337,13 +352,28 @@ TSharedPtr<FVehicleOverlay> Prepare(USkeletalMeshComponent* Body,bool Shuttle){
     auto* Rail=NewObject<USceneComponent>(Actor);Actor->AddInstanceComponent(Rail);Gate->Leaf=Rail;
     Rail->SetMobility(EComponentMobility::Movable);Rail->SetupAttachment(Cut);Rail->SetRelativeLocation(Gate->Hinge);Rail->RegisterComponent();
     if(!Separate(Cut,Body,{{Door,Rail}})){Rail->DestroyComponent();Cut->DestroyComponent();return {};}
-    Gate->Guards.Add(Block(Rail,Door.GetCenter()-Gate->Hinge,FVector(Half,7.,Door.GetExtent().Z)));
+    const auto SkinCenter=FVector(At,Outside+5.*Inward,Door.GetCenter().Z);
+    Gate->Guards.Add(Block(Rail,SkinCenter-Gate->Hinge,FVector(Half,7.,Door.GetExtent().Z)));
+    NRHardware::FParts Hardware;
+    const auto Metal=NRHardware::Alloy(FLinearColor(.38f,.41f,.46f));
+    Hardware.Cushion({0.,0.,0.},{15.4,2.6,2.1},.77,Metal);
+    for(double X:{-6.,6.})Hardware.Beam({X,0.,0.},{X,Inward*5.6,0.},1.81,1.86,Metal);
+    if(auto* Part=Hardware.Attach(Actor,Rail)){
+        Gate->Grip=Part;Part->SetRelativeLocation(Gate->Outside-Gate->Hinge);
+    }
+    NRHardware::FParts Card;
+    const auto Inside=Gate->Outside-Gate->Hinge+FVector(28.,18.*Inward,2.);
+    Card.Cushion(SkinCenter-Gate->Hinge+FVector(0.,5.*Inward,-Door.GetExtent().Z*.39),
+        {Half*1.89,4.,Door.GetExtent().Z*.93},1.2,NRHardware::Hide(FLinearColor(.035f,.047f,.063f)));
+    Card.Beam(Inside-FVector(8.,0.,0.),Inside+FVector(8.,0.,0.),2.3,2.16,Metal);
+    Card.Attach(Actor,Rail);
     auto Guard=[&](FVector Lo,FVector Hi){
         if(Lo.X<Hi.X&&Lo.Y<Hi.Y&&Lo.Z<Hi.Z)Gate->Guards.Add(Block(Cut,(Lo+Hi)*.5,(Hi-Lo)*.5));
     };
     Guard(Bound.Min,{Door.Min.X,Bound.Max.Y,Bound.Max.Z});
     Guard({Door.Max.X,Bound.Min.Y,Z},Bound.Max);
-    Guard({Door.Min.X,Left+Width-12.,Z},{Door.Max.X,Bound.Max.Y,Bound.Max.Z});
+    if(Right)Guard({Door.Min.X,Left,Z},{Door.Max.X,Left+12.,Bound.Max.Z});
+    else Guard({Door.Min.X,Left+Width-12.,Z},{Door.Max.X,Bound.Max.Y,Bound.Max.Z});
     Guard({Door.Min.X,Left,Z},{Door.Max.X,Bound.Max.Y,Door.Min.Z});
     Guard({Door.Min.X,Left,Door.Max.Z},{Door.Max.X,Bound.Max.Y,Bound.Max.Z});
     Gate->Active=true;Gate->Pawn=Body->GetCollisionResponseToChannel(ECC_Pawn);

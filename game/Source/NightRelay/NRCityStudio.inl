@@ -30,6 +30,7 @@ struct ANRGameMode::FCityStudio{
         for(const auto* H:Input){
             auto& Copy=Houses.Add_GetRef(*H);
             Copy.ShopSpaces.RemoveAll([](const auto& Space){return !Space.Actor.IsValid();});
+            Copy.ProjectOpenings(Openings.Reservations);
             Copy.Source.Reset();Copy.ContactShell.Reset();
             for(auto& Space:Copy.ShopSpaces)Space.Actor.Reset();
         }
@@ -232,6 +233,8 @@ void ANRGameMode::TickCityArchitecture(APawn* Pawn){
             if(H.ContactShell.IsValid()&&!SuppressedRegionalWalls.Contains(H.ContactShell))continue;
             Sig=HashCombineFast(Sig,HashCombineFast(GetTypeHash(H.Source),H.Plan.Seed));
             for(const auto& Bay:H.ShopSpaces)if(Bay.Actor.IsValid())Sig=HashCombineFast(Sig,GetTypeHash(Bay.Actor));
+            if(const uint32 Stamp=Studio.Openings.Reservations.Stamp(H.Center,H.Radius))
+                Sig=HashCombineFast(Sig,Stamp);
             Live.Add(&H);
         }
         if(Live.IsEmpty()){

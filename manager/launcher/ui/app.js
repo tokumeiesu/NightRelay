@@ -3,8 +3,8 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    version: "0.3.502",
-    launcherVersion: "0.3.502",
+    version: "0.3.518",
+    launcherVersion: "0.3.518",
     installedGameVersion: "",
     storeMode: "standalone",
     storeManaged: false,
@@ -378,6 +378,21 @@
   });
   $("menuGameSettings").addEventListener("click", () => { setMenuOpen(false); openModal(); });
   $("menuRegions").addEventListener("click", () => { setMenuOpen(false); openModal("jp"); });
+  if ($("menuStoryMods")) {
+    $("menuStoryMods").addEventListener("click", () => {
+      setMenuOpen(false);
+      $("storyModalBackdrop").classList.remove("hidden");
+      send({ type: "listStoryMods" });
+    });
+  }
+  if ($("btnStoryModalClose")) $("btnStoryModalClose").addEventListener("click", () => $("storyModalBackdrop").classList.add("hidden"));
+  if ($("btnRefreshStories")) $("btnRefreshStories").addEventListener("click", () => send({ type: "listStoryMods" }));
+  if ($("btnInstallStory")) $("btnInstallStory").addEventListener("click", () => send({ type: "installStoryMod" }));
+  if ($("btnDisableStoryMod")) $("btnDisableStoryMod").addEventListener("click", () => send({ type: "selectStoryMod", modId: "none" }));
+  if ($("btnSearchOnlineStories")) $("btnSearchOnlineStories").addEventListener("click", () => {
+    const q = ($("storySearchInput") && $("storySearchInput").value) || "";
+    send({ type: "searchOnlineStories", query: q });
+  });
   $("menuPlayCurrent").addEventListener("click", () => { setMenuOpen(false); send({ type: "launchGame" }); });
   $("menuShortcut").addEventListener("click", () => { setMenuOpen(false); send({ type: "createDesktopShortcut" }); });
   $("menuCheckUpdates").addEventListener("click", () => {
@@ -509,6 +524,58 @@
       $("patchRevText").textContent = `Patch: ${msg.data.patchRevision || "base"}`;
     } else if (msg.type === "pruneResult") {
       toast("キャッシュ整理を実行しました");
+    } else if (msg.type === "storyMods") {
+      const box = $("storyModList");
+      if (!box) return;
+      box.innerHTML = "";
+      const activeId = msg.activeModId || "";
+      const mods = Array.isArray(msg.mods) ? msg.mods : [];
+      if (!mods.length) {
+        box.innerHTML = '<div class="panel-box">ストーリーMODが見つかりません。「.nrstory を追加」またはゲーム本体更新で標準作『境界残響』が入ります。</div>';
+      } else {
+        for (const m of mods) {
+          const row = document.createElement("div");
+          row.className = "panel-box";
+          row.style.justifyContent = "space-between";
+          const isAct = m.modId === activeId;
+          const info = document.createElement("div");
+          info.innerHTML = `<strong>${String(m.title || m.modId).replace(/[<>&]/g, "")}</strong> <span style="opacity:.7">(${String(m.modId).replace(/[<>&]/g, "")} v${String(m.version || "").replace(/[<>&]/g, "")})</span><div style="font-size:12px;opacity:.75;">作者: ${String(m.author || "-").replace(/[<>&]/g, "")} / 経済: ${m.economyPolicy === "sandbox" ? "カスタム" : "公式準拠"}</div>`;
+          const btn = document.createElement("button");
+          btn.className = isAct ? "ghost-btn" : "gold-btn";
+          btn.textContent = isAct ? "使用中" : "切替";
+          btn.disabled = isAct;
+          btn.addEventListener("click", () => send({ type: "selectStoryMod", modId: m.modId }));
+          row.appendChild(info);
+          row.appendChild(btn);
+          box.appendChild(row);
+        }
+      }
+    } else if (msg.type === "onlineStories") {
+      const box = $("onlineStoryResults");
+      if (!box) return;
+      box.innerHTML = "";
+      const list = Array.isArray(msg.results) ? msg.results : [];
+      if (!list.length) {
+        box.innerHTML = '<div class="panel-box">一致する公開ストーリーMODはありません。</div>';
+      } else {
+        for (const m of list) {
+          const row = document.createElement("div");
+          row.className = "panel-box";
+          row.style.justifyContent = "space-between";
+          const info = document.createElement("div");
+          info.innerHTML = `<strong>${String(m.title || m.modId).replace(/[<>&]/g, "")}</strong> <span style="opacity:.7">${String(m.author || "").replace(/[<>&]/g, "")}</span><div style="font-size:12px;opacity:.75;">${String(m.description || "").replace(/[<>&]/g, "")}</div>`;
+          const btn = document.createElement("button");
+          btn.className = "gold-btn";
+          btn.textContent = m.bundled ? "有効化" : "DL導入";
+          btn.addEventListener("click", () => {
+            if (m.bundled) send({ type: "selectStoryMod", modId: m.modId });
+            else send({ type: "downloadStoryMod", url: m.downloadUrl, modId: m.modId });
+          });
+          row.appendChild(info);
+          row.appendChild(btn);
+          box.appendChild(row);
+        }
+      }
     } else if (msg.type === "toast" || msg.type === "error") {
       toast(msg.message || "");
     }

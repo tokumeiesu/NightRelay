@@ -93,7 +93,7 @@ namespace NightRelayLauncherApp {
     }
 
     sealed class LauncherForm : Form {
-        const string LAUNCHER_VERSION = "0.3.502";
+        const string LAUNCHER_VERSION = "0.3.518";
         const string DEFAULT_RELEASE_API = "https://api.github.com/repos/tokumeiesu/NightRelay/releases?per_page=15";
         const string GITHUB_REPO_URL = "https://github.com/tokumeiesu/NightRelay";
 
@@ -440,6 +440,21 @@ namespace NightRelayLauncherApp {
                         break;
                     case "openUrl":
                         OpenSafeUrl(Convert.ToString(msg.ContainsKey("url") ? msg["url"] : ""));
+                        break;
+                    case "listStoryMods":
+                        SendStoryMods();
+                        break;
+                    case "installStoryMod":
+                        InstallStoryModDialog();
+                        break;
+                    case "selectStoryMod":
+                        SelectStoryMod(Convert.ToString(msg.ContainsKey("modId") ? msg["modId"] : ""));
+                        break;
+                    case "searchOnlineStories":
+                        SearchOnlineStoriesAsync(Convert.ToString(msg.ContainsKey("query") ? msg["query"] : ""));
+                        break;
+                    case "downloadStoryMod":
+                        DownloadStoryModAsync(Convert.ToString(msg.ContainsKey("url") ? msg["url"] : ""), Convert.ToString(msg.ContainsKey("modId") ? msg["modId"] : ""));
                         break;
                 }
             } catch (Exception ex) {
@@ -980,9 +995,11 @@ namespace NightRelayLauncherApp {
                     if (string.IsNullOrEmpty(rel)) continue;
                     string winRel = rel.Replace('/', Path.DirectorySeparatorChar);
                     if (preserveUserData) {
-                        // Preserve user-downloaded map tiles & saves, NEVER skip bundled Data\World\living-479!
+                        // Preserve user-downloaded map tiles, saves & custom story mods (never skip living-479 or default kyokai-zankyo).
                         if (winRel.StartsWith(@"Data\World\open-earth-v1\", StringComparison.OrdinalIgnoreCase) ||
                             winRel.StartsWith(@"Data\SaveGames\", StringComparison.OrdinalIgnoreCase) ||
+                            (winRel.StartsWith(@"Data\Stories\", StringComparison.OrdinalIgnoreCase) &&
+                             !winRel.StartsWith(@"Data\Stories\kyokai-zankyo\", StringComparison.OrdinalIgnoreCase)) ||
                             string.Equals(winRel, "launcher-settings.json", StringComparison.OrdinalIgnoreCase)) {
                             continue;
                         }
@@ -1561,6 +1578,257 @@ namespace NightRelayLauncherApp {
             if (_settings[key] is string[]) return (string[])_settings[key];
             if (_settings[key] is ArrayList) return ((ArrayList)_settings[key]).Cast<object>().Select(x => Convert.ToString(x)).ToArray();
             return new string[0];
+        }
+
+        static bool IsSafeStoryId(string s) {
+            if (string.IsNullOrEmpty(s) || s.Length > 64) return false;
+            foreach (char c in s) {
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        string UserStoriesDir() {
+            return Path.Combine(_nrLocal, "Stories");
+        }
+
+        string ActiveStoryModId() {
+            try {
+                string f = Path.Combine(_saveDir, "story-active-v1.json");
+                if (File.Exists(f)) {
+                    var d = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(f, Encoding.UTF8));
+                    if (d != null && d.ContainsKey("modId")) {
+                        string id = Convert.ToString(d["modId"]);
+                        if (id == "none" || IsSafeStoryId(id)) return id;
+                    }
+                }
+            } catch { }
+            return "none";
+        }
+
+        void SelectStoryMod(string modId) {
+            if (modId != "none" && !IsSafeStoryId(modId)) {
+                PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "不正なMOD IDです" } });
+                return;
+            }
+            Directory.CreateDirectory(_saveDir);
+            string f = Path.Combine(_saveDir, "story-active-v1.json");
+            File.WriteAllText(f, _json.Serialize(new Dictionary<string, object> { { "modId", modId } }), new UTF8Encoding(false));
+            PostJson(new Dictionary<string, object> { { "type", "toast" }, { "message", modId == "none" ? "ストーリーMODを無効化しました（純オープンワールド）" : ("有効ストーリーを切替ました: " + modId) } });
+            SendStoryMods();
+        }
+
+        void SendStoryMods() {
+            var list = new List<Dictionary<string, object>>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string[] roots = new[] {
+                UserStoriesDir(),
+                Path.Combine(string.IsNullOrEmpty(_installDir) ? _root : _installDir, "Data", "Stories")
+            };
+            foreach (string r in roots) {
+                if (string.IsNullOrEmpty(r) || !Directory.Exists(r)) continue;
+                string[] dirs;
+                try { dirs = Directory.GetDirectories(r); } catch { continue; }
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                foreach (string d in dirs) {
+                    string mf = Path.Combine(d, "story.json");
+                    if (!File.Exists(mf)) continue;
+                    try {
+                        var obj = _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(mf, Encoding.UTF8));
+                        if (obj == null || !obj.ContainsKey("modId")) continue;
+                        string id = Convert.ToString(obj["modId"]);
+                        if (!IsSafeStoryId(id) || seen.Contains(id)) continue;
+                        seen.Add(id);
+                        list.Add(new Dictionary<string, object> {
+                            { "modId", id },
+                            { "title", obj.ContainsKey("title") ? Convert.ToString(obj["title"]) : id },
+                            { "version", obj.ContainsKey("version") ? Convert.ToString(obj["version"]) : "0.0.0" },
+                            { "author", obj.ContainsKey("author") ? Convert.ToString(obj["author"]) : "" },
+                            { "economyPolicy", obj.ContainsKey("economyPolicy") ? Convert.ToString(obj["economyPolicy"]) : "standard" }
+                        });
+                    } catch { }
+                }
+            }
+            PostJson(new Dictionary<string, object> {
+                { "type", "storyMods" },
+                { "activeModId", ActiveStoryModId() },
+                { "mods", list }
+            });
+        }
+
+        string InstallStoryModFromZip(string zipPath) {
+            string[] badExts = new[] { ".dll", ".exe", ".bat", ".cmd", ".ps1", ".sh", ".py", ".js", ".mjs", ".so", ".dylib", ".msi" };
+            string[] blockedKeys = new[] { "\"realmoney\"", "\"iap\"", "\"microtransaction\"", "\"cryptowallet\"", "\"paywall\"", "\"checkouturl\"" };
+            string modId = "";
+            string strip = "";
+            using (var z = ZipFile.OpenRead(zipPath)) {
+                ZipArchiveEntry storyEntry = null;
+                foreach (var e in z.Entries) {
+                    string rel = e.FullName.Replace('\\', '/');
+                    if (rel.Contains("..") || rel.StartsWith("/") || rel.Contains(":")) {
+                        throw new InvalidOperationException("不正なZIPパス: " + e.FullName);
+                    }
+                    string low = rel.ToLowerInvariant();
+                    foreach (string ext in badExts) {
+                        if (low.EndsWith(ext)) throw new InvalidOperationException("実行可能ファイルが含まれるため拒否しました: " + e.FullName);
+                    }
+                    if (string.Equals(rel, "story.json", StringComparison.OrdinalIgnoreCase)) { storyEntry = e; strip = ""; }
+                    else if (storyEntry == null && rel.EndsWith("/story.json", StringComparison.OrdinalIgnoreCase) && rel.Split('/').Length == 2) {
+                        storyEntry = e;
+                        strip = rel.Substring(0, rel.Length - "story.json".Length);
+                    }
+                }
+                if (storyEntry == null) throw new InvalidOperationException("story.json が見つかりません");
+                string storyJson;
+                using (var sr = new StreamReader(storyEntry.Open(), Encoding.UTF8)) storyJson = sr.ReadToEnd();
+                string lowJson = storyJson.ToLowerInvariant();
+                foreach (string bk in blockedKeys) {
+                    if (lowJson.Contains(bk)) throw new InvalidOperationException("外部課金・通貨関連キーは禁止されています");
+                }
+                var meta = _json.Deserialize<Dictionary<string, object>>(storyJson);
+                modId = meta != null && meta.ContainsKey("modId") ? Convert.ToString(meta["modId"]) : "";
+                if (!IsSafeStoryId(modId)) throw new InvalidOperationException("modId が不正です");
+
+                string dest = Path.GetFullPath(Path.Combine(UserStoriesDir(), modId));
+                if (Directory.Exists(dest)) Directory.Delete(dest, true);
+                Directory.CreateDirectory(dest);
+                foreach (var e in z.Entries) {
+                    string rel = e.FullName.Replace('\\', '/');
+                    if (!string.IsNullOrEmpty(strip) && rel.StartsWith(strip, StringComparison.OrdinalIgnoreCase)) {
+                        rel = rel.Substring(strip.Length);
+                    }
+                    if (string.IsNullOrEmpty(rel) || rel.EndsWith("/")) continue;
+                    string outPath = Path.GetFullPath(Path.Combine(dest, rel.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!outPath.StartsWith(dest, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Zip-Slip を検出");
+                    Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+                    e.ExtractToFile(outPath, true);
+                }
+            }
+            return modId;
+        }
+
+        void InstallStoryModDialog() {
+            using (var dlg = new OpenFileDialog()) {
+                dlg.Title = "ストーリーMOD (.nrstory / .zip) を選択";
+                dlg.Filter = "NightRelay Story MOD (*.nrstory;*.zip)|*.nrstory;*.zip";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try {
+                    string modId = InstallStoryModFromZip(dlg.FileName);
+                    SelectStoryMod(modId);
+                } catch (Exception ex) {
+                    PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "MOD導入失敗: " + ex.Message } });
+                }
+            }
+        }
+
+        void InvokeIfOpen(Action action) {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(action); } catch { }
+        }
+
+        void SearchOnlineStoriesAsync(string query) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                string q = (query ?? "").Trim().ToLowerInvariant();
+                var results = new List<Dictionary<string, object>>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // 1) Official catalog on GitHub (fallback to bundled Data/Stories/story-catalog.json)
+                string catalogJson = "";
+                try {
+                    var req = (HttpWebRequest)WebRequest.Create("https://raw.githubusercontent.com/tokumeiesu/NightRelay/main/game/Stories/story-catalog.json");
+                    req.UserAgent = "NightRelayLauncher/" + LAUNCHER_VERSION;
+                    req.Timeout = 8000;
+                    using (var res = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) catalogJson = sr.ReadToEnd();
+                } catch {
+                    string localCat = Path.Combine(string.IsNullOrEmpty(_installDir) ? _root : _installDir, "Data", "Stories", "story-catalog.json");
+                    if (File.Exists(localCat)) catalogJson = File.ReadAllText(localCat, Encoding.UTF8);
+                }
+                if (!string.IsNullOrEmpty(catalogJson)) {
+                    try {
+                        var root = _json.Deserialize<Dictionary<string, object>>(catalogJson);
+                        if (root != null && root.ContainsKey("stories")) {
+                            foreach (object item in ToArrayList(root["stories"])) {
+                                var d = item as Dictionary<string, object>;
+                                if (d == null) continue;
+                                string id = d.ContainsKey("modId") ? Convert.ToString(d["modId"]) : "";
+                                string title = d.ContainsKey("title") ? Convert.ToString(d["title"]) : id;
+                                string desc = d.ContainsKey("description") ? Convert.ToString(d["description"]) : "";
+                                if (!string.IsNullOrEmpty(q) && (id + " " + title + " " + desc).ToLowerInvariant().IndexOf(q, StringComparison.Ordinal) < 0) continue;
+                                if (!IsSafeStoryId(id) || seen.Contains(id)) continue;
+                                seen.Add(id);
+                                results.Add(new Dictionary<string, object> {
+                                    { "modId", id },
+                                    { "title", title },
+                                    { "author", d.ContainsKey("author") ? Convert.ToString(d["author"]) : "" },
+                                    { "version", d.ContainsKey("version") ? Convert.ToString(d["version"]) : "" },
+                                    { "description", desc },
+                                    { "downloadUrl", d.ContainsKey("downloadUrl") ? Convert.ToString(d["downloadUrl"]) : "" },
+                                    { "bundled", d.ContainsKey("bundled") && Convert.ToBoolean(d["bundled"]) }
+                                });
+                            }
+                        }
+                    } catch { }
+                }
+                // 2) Community repos tagged topic:nightrelay-story-mod on GitHub
+                try {
+                    string ghUrl = "https://api.github.com/search/repositories?per_page=10&q=topic:nightrelay-story-mod";
+                    if (!string.IsNullOrEmpty(q)) ghUrl += "+" + Uri.EscapeDataString(q);
+                    var req = (HttpWebRequest)WebRequest.Create(ghUrl);
+                    req.UserAgent = "NightRelayLauncher/" + LAUNCHER_VERSION;
+                    req.Timeout = 8000;
+                    using (var res = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) {
+                        var obj = _json.Deserialize<Dictionary<string, object>>(sr.ReadToEnd());
+                        if (obj != null && obj.ContainsKey("items")) {
+                            foreach (object item in ToArrayList(obj["items"])) {
+                                var repo = item as Dictionary<string, object>;
+                                if (repo == null) continue;
+                                string name = repo.ContainsKey("name") ? Convert.ToString(repo["name"]) : "";
+                                string full = repo.ContainsKey("full_name") ? Convert.ToString(repo["full_name"]) : "";
+                                string desc = repo.ContainsKey("description") ? Convert.ToString(repo["description"]) : "";
+                                if (string.IsNullOrEmpty(full) || seen.Contains(name)) continue;
+                                seen.Add(name);
+                                results.Add(new Dictionary<string, object> {
+                                    { "modId", name },
+                                    { "title", full },
+                                    { "author", full.Contains("/") ? full.Split('/')[0] : "" },
+                                    { "version", "community" },
+                                    { "description", desc ?? "" },
+                                    { "downloadUrl", "https://github.com/" + full + "/archive/refs/heads/main.zip" },
+                                    { "bundled", false }
+                                });
+                            }
+                        }
+                    }
+                } catch { }
+                InvokeIfOpen(() => PostJson(new Dictionary<string, object> {
+                    { "type", "onlineStories" },
+                    { "results", results }
+                }));
+            });
+        }
+
+        void DownloadStoryModAsync(string url, string modIdHint) {
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) {
+                PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "安全な HTTPS URL からのみ取得できます" } });
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(_ => {
+                string tmp = Path.Combine(Path.GetTempPath(), "nrstory-" + Guid.NewGuid().ToString("N") + ".zip");
+                try {
+                    using (var wc = new WebClient()) {
+                        wc.Headers.Add("User-Agent", "NightRelayLauncher/" + LAUNCHER_VERSION);
+                        wc.DownloadFile(url, tmp);
+                    }
+                    string installedId = InstallStoryModFromZip(tmp);
+                    InvokeIfOpen(() => SelectStoryMod(installedId));
+                } catch (Exception ex) {
+                    InvokeIfOpen(() => PostJson(new Dictionary<string, object> { { "type", "error" }, { "message", "ダウンロード導入失敗: " + ex.Message } }));
+                } finally {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
+            });
         }
 
         static string Q(string s) {

@@ -1,4 +1,5 @@
 // Independent four-child high-LOD request. No MSFS interception or Google unofficial endpoint.
+import {isJapanPhoto} from './jp-photo-region.mjs';
 import {mkdir,open,readFile,stat,unlink} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -50,15 +51,17 @@ export async function cachedNearPhoto(dir,parent,out){
  const first=children[0];
  if(!first||children.some(c=>!c||c.id!==first.id||c.attribution!==first.attribution))
   return {ready:false,reason:'Canonical imagery incomplete',parent};
- await mkdir(out,{recursive:true});
- await Promise.all(children.map((c,i)=>atomic(resolve(out,i+'.jpg'),c.bytes)));
+ if(out){
+  await mkdir(out,{recursive:true});
+  await Promise.all(children.map((c,i)=>atomic(resolve(out,i+'.jpg'),c.bytes)));
+ }
  return {ready:true,parent,attribution:first.attribution,photoId:first.id};
 }
 export async function nearPhoto(dir,parent,out,{getBytes=(u,h,m)=>get(u,h,m,h===NAIP_HOST?9000:6000),exportCache=exportMSFS,openAerial=openAerialPatch,naip=naipPatch}={}){
  if(!valid(parent))throw Error('Invalid near photo coordinate');
  const root={z:14,x:Math.floor(parent.x/8),y:Math.floor(parent.y/8)};
  const patch=[parent.x%8,parent.y%8],external=resolve(dir,'external-xyz'),p=tileCenter(root),useSwiss=swiss(root);
- const region=useSwiss||(p.lat>=24&&p.lat<=46&&p.lon>=123&&p.lon<=146);
+ const region=useSwiss||(isJapanPhoto(p.lat,p.lon));
  const folder=resolve(dir,'regions','14-'+root.x+'-'+root.y),source=useSwiss?'swiss':'gsi';
  const local=async()=>{
   const files=await Promise.all(Array.from({length:4},async(_,i)=>{

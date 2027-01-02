@@ -92,13 +92,13 @@ if(Small&&!CorridorGraph.Driving.Strips.IsEmpty()){
                     if(Denied)continue;
                     double Floor=0.,GapCm=0.,Pave=0.;
                     TOptional<FVector> Cap;
-                    if(Streets.Pavement.Sample(Here,15.,Pave,GapCm)&&FMath::Abs(Pave-Z)<165.)continue;
+                    if(Streets.Pavement.SampleAt(Here,Z,165.,15.,Pave,GapCm))continue;
                     if(!CorridorGraph.WalkAt(Here,Z,Floor,2.)){
                         if(Bridge){
                             // Only a single-pole plate may be clamped to a
                             // physical side wall. Never bridge a break in it.
                             if(Signal||!Board||!RailCap||PlateHalf>54.||Out>71.||
-                               !Streets.Pavement.Sample(Edge-N*22.,32.,Pave,GapCm)||FMath::Abs(Pave-Z)>100.)continue;
+                               !Streets.Pavement.SampleAt(Edge-N*22.,Z,100.,32.,Pave,GapCm))continue;
                             FVector ConcreteTop;
                             if(!TrafficRuntime.LaneDecks().ParapetAt(Edge,N,Z,ConcreteTop))continue;
                             const FVector2D Offset=Here-FVector2D(ConcreteTop);
@@ -107,7 +107,7 @@ if(Small&&!CorridorGraph.Driving.Strips.IsEmpty()){
                             Cap=ConcreteTop;
                         }else{
                             FVector Foot;double Slope=0.;
-                            if(!Ground(FVector(Here,Z),Foot,Slope)&&!TerrainAt(FVector(Here,Z),Foot))continue;
+                            if(!Footing(FVector(Here,Z),Z,false,Foot,Slope)&&!Ground(FVector(Here,Z),Foot,Slope))continue;
                             Floor=Foot.Z;
                             if(FMath::Abs(Floor-Z)>95.)continue;
                         }

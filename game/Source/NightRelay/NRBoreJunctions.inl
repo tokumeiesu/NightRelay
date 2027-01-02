@@ -217,7 +217,7 @@ static void BuildHall(FHub& Hub,FBatch& Batch,TArray<NRRoadTrench::Cut>& Cuts,do
                 if((Q-P).Size2D()<1.)return;
                 const auto In=FVector::CrossProduct(Up,(Q-P).GetSafeNormal());
                 if(!Enclosed){
-                    RetainEdge(Batch,P,Q,In*-24.,Height,Roads,true);
+                    RetainEdge(Batch,P,Q,In*-24.,Height,true);
                     return;
                 }
                 Panel(Batch.Barrier,P-Up*22.,Q-Up*22.,Q+Up*564.,P+Up*564.,Stone,true);

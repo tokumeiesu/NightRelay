@@ -33,17 +33,6 @@
             if(!OK||!R.valid())continue;
             TileSections.Add(R);
         }
-        NRRiver::ReachField Field;
-        if(!TileSections.IsEmpty()){
-            Field.build(TileSections.GetData(),TileSections.Num(),TileSpan,[&](double U,double V){
-                return Survey->Height(FVector2D(Mid.X+(.5-V)*TileSpan,Mid.Y+(U-.5)*TileSpan));
-            });
-        }
-        for(int32 SI=0;SI<TileSections.Num();++SI){
-            const auto& R=TileSections[SI];
-            auto East=[&](double U){return Mid.Y+(U-.5)*TileSpan;};
-            const double WZ=SI<int32(Field.levels.size())?Field.levels[SI]:0.;
-            Survey->Channels.Add({Mid.X+(.5-R.y0)*TileSpan,Mid.X+(.5-R.y1)*TileSpan,
-                East(R.left(R.y0)),East(R.right(R.y0)),East(R.left(R.y1)),East(R.right(R.y1)),WZ,true});
-        }
+        NRFormation::FChannel::AddTile(Survey->Channels,TileSections,Mid,TileSpan,
+            [&](const FVector2D& Pt){return Survey->Height(Pt);});
     }

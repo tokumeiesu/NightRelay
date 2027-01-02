@@ -3,6 +3,8 @@
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
+#include "ProceduralMeshComponent.h"
+#include "GameFramework/Actor.h"
 
 // Centimetres along the assembled route. Only bridge interiors require
 // a tagged, driveable deck. A small portal margin accepts the ground joint.
@@ -146,7 +148,24 @@ public:
                 Cells.FindOrAdd(FIntPoint(X,Y)).Add(FContact{Mesh,S});
         }
     }
+    // FBatch always places asphalt first. Collision faces in the next
+    // sections can be kerbs, barriers, stairs, the bore roof or rail parts.
+    static bool RunningFace(const FHitResult& Hit){
+        auto* Mesh=Cast<UProceduralMeshComponent>(Hit.GetComponent());
+        if(!Mesh||!Mesh->IsRegistered()||!Mesh->IsVisible()||Mesh->bHiddenInGame||
+           Mesh->GetCollisionEnabled()==ECollisionEnabled::NoCollision||
+           !Mesh->GetOwner()||Mesh->GetOwner()->IsHidden()||Mesh->ComponentHasTag(TEXT("NRRoadDraft"))||
+           Hit.bStartPenetrating||Hit.ImpactPoint.ContainsNaN()||!(Hit.ImpactNormal.Z>=.79))return false;
+        if(!Mesh->ComponentHasTag(TEXT("NRGroundPaving"))&&!Mesh->ComponentHasTag(TEXT("NRPhysicalPavement"))&&
+           !Mesh->ComponentHasTag(TEXT("NRMappedBore"))&&!Mesh->ComponentHasTag(TEXT("NRPortalBridge"))&&
+           !Mesh->ComponentHasTag(TEXT("NRBoreJunction")))return false;
+        const auto* Top=Mesh->GetProcMeshSection(0);
+        if(!Top||!Top->bSectionVisible||!Top->bEnableCollision||Top->ProcIndexBuffer.Num()<3)return false;
+        if(Hit.FaceIndex==INDEX_NONE)return Mesh->GetNumSections()==1;
+        return Hit.FaceIndex>=0&&Hit.FaceIndex<Top->ProcIndexBuffer.Num()/3;
+    }
     bool Supports(const FHitResult& Hit,const FVector& Heading,int32 Grade)const{
+        if(!RunningFace(Hit))return false;
         if(Grade==INDEX_NONE)return true;
         const auto* Mesh=Hit.GetComponent();
         if(!Mesh||!Mesh->IsVisible()||Mesh->ComponentHasTag(TEXT("NRRoadDraft"))||!Mesh->ComponentHasTag(TEXT("NRRoadDeck")))return false;
@@ -154,7 +173,7 @@ public:
         for(const auto& C:*List){
             if(C.Owner.Get()!=Mesh||Stale(C))continue;
             const auto& S=C.Strip;
-            if(Grade>0&&S.Grade>0&&S.Grade!=Grade)continue;
+            if(S.Grade<0||(Grade>0&&S.Grade>0&&S.Grade!=Grade))continue;
             const auto D=S.B-S.A;
             const double L=D.SizeSquared2D();
             if(L<1.||FMath::Abs(D.GetSafeNormal2D()|Heading)<.61)continue;
@@ -166,14 +185,38 @@ public:
         }
         return false;
     }
-    // Surface seeds can lie beneath stacked decks. Discard overpasses
-    // individually, without dropping the terrain or other obstacles.
-    static bool SpawnFloor(UWorld* World,FHitResult& Hit,FVector Center,double Range,FCollisionQueryParams Query){
-        const FVector Up(0.,0.,Range);
-        for(int32 I=0;I<6;++I){
-            if(!World->LineTraceSingleByChannel(Hit,Center+Up,Center-Up,ECC_Visibility,Query))return false;
+    // Seed only on a published surface road. The same city component
+    // can contain both an upper deck and a road at grade. Descend past
+    // an upper hit rather than ignoring both floors of the component.
+    bool AtGrade(const FHitResult& Hit)const{
+        const auto* Owner=Hit.GetComponent();
+        if(!RunningFace(Hit))return false;
+        if(!Owner->ComponentHasTag(TEXT("NRRoadDeck")))return true;
+        if(!Owner->ComponentHasTag(TEXT("NRCorridorMesh")))return false;
+        const auto* Entries=Cells.Find(Cell(Hit.ImpactPoint));
+        if(!Entries)return false;
+        for(const auto& C:*Entries){
+            if(C.Owner.Get()!=Owner||C.Strip.Grade!=0||Stale(C))continue;
+            const FVector Axis=C.Strip.B-C.Strip.A,Off=Hit.ImpactPoint-C.Strip.A;
+            const double T=FMath::Clamp((Off.X*Axis.X+Off.Y*Axis.Y)/FMath::Max(1.,Axis.SizeSquared2D()),0.,1.);
+            const FVector Delta=Off-Axis*T;
+            if(FMath::Abs(Delta.Z)<36.&&Delta.SizeSquared2D()<=FMath::Square(C.Strip.Half+12.))return true;
+        }
+        return false;
+    }
+    static bool SpawnFloor(UWorld* World,FHitResult& Hit,FVector Center,double Range,FCollisionQueryParams Query,
+                           const FNRLaneSupport* Network=nullptr){
+        if(!World||Range<=0.)return false;
+        Query.bReturnFaceIndex=true;Query.bTraceComplex=true;
+        const FVector Up(0.,0.,Range),End=Center-Up;
+        FVector Start=Center+Up;
+        for(int32 I=0;I<12&&Start.Z>End.Z;++I){
+            if(!World->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Query))return false;
             auto* Primitive=Hit.GetComponent();if(!Primitive)return false;
-            if(!Primitive->ComponentHasTag(TEXT("NRRoadDeck")))return Hit.ImpactNormal.Z>=.79;
+            if(Network?Network->AtGrade(Hit):(!Primitive->ComponentHasTag(TEXT("NRRoadDeck"))&&RunningFace(Hit)))return true;
+            if(Primitive->ComponentHasTag(TEXT("NRRoadDeck"))&&!Hit.bStartPenetrating&&Hit.ImpactPoint.Z<=Start.Z){
+                Start.Z=Hit.ImpactPoint.Z-4.;continue;
+            }
             Query.AddIgnoredComponent(Primitive);
         }
         return false;

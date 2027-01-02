@@ -612,6 +612,7 @@ struct FHall{
         Built.Reset();Spare.Reset();Inside=false;
     }
     #include "NROperableWindows.inl"
+    #include "NRHallExit.inl"
     bool Begin(UWorld* W,FHouse& H,NROpenings::FRegistry& Registry,UProceduralMeshComponent* Detail){
         if(!Plan.D.Source.IsValid()||Plan.Z.IsEmpty())return false;
         AActor* A=Root(W,Plan.D.Front,Plan.D.Out.Rotation());if(!A)return false;
@@ -702,6 +703,7 @@ FString ANRGameMode::BuildingPrompt()const{
     auto Hall=BuildingVisitState->Current.Pin();if(!Hall)Hall=BuildingVisitState->Prompt.Pin();
     if(!Hall)return {};
     auto& Cabin=Hall->Lift;const auto& P=Hall->Plan;
+    if(Hall->ReturnHeld>.08)return FString::Printf(TEXT("玄関前に戻る　%d%%"),FMath::Clamp(FMath::RoundToInt(Hall->ReturnHeld*100./.92),0,100));
     if(Cabin.Occupied){
         if(Cabin.Moving)return FString::Printf(TEXT("エレベーター　%d 階へ移動中"),Cabin.Target+1);
         if(Cabin.Arrived)return FString::Printf(TEXT("%d 階に到着　　降りる  /  ホイールで次の階を選択"),Cabin.Dock+1);
@@ -709,12 +711,12 @@ FString ANRGameMode::BuildingPrompt()const{
     }
     FString Name=P.Station?(P.StationName.IsEmpty()?TEXT("駅舎"):P.StationName):FString();
     if(!Hall->Inside)return FString::Printf(TEXT("%s　玄関  /  歩いて入る　　%d 階建て"),*Name,P.Z.Num());
-    if(P.Z.Num()<2)return P.Station?Name:TEXT("1 階　　玄関から屋外へ");
+    if(P.Z.Num()<2)return (P.Station?Name:FString(TEXT("1 階")))+TEXT("　　Backspace 長押しで屋外へ");
     FString Access;
     if(P.Stair.Exists())Access+=TEXT("　階段");
     if(P.Belt.Exists())Access+=TEXT("　エスカレーター");
     if(P.Lift.Exists())Access+=TEXT("　エレベーター");
-    return FString::Printf(TEXT("%s　%d / %d 階   %s"),*Name,Hall->Floor+1,P.Z.Num(),*Access);
+    return FString::Printf(TEXT("%s　%d / %d 階 %s　　Backspace 長押しで屋外へ"),*Name,Hall->Floor+1,P.Z.Num(),*Access);
 }
 bool ANRGameMode::LiftSelector(FKey Key){
     if(!InsideBuilding())return false;
@@ -764,6 +766,7 @@ void ANRGameMode::TickBuildings(APawn* Pawn){
                 Hall->WindowsNear(C,*Plot,CityStudio->Openings,Site->Detail.Get(),T);
         }
         Hall->Update(C,T,Dt);
+        Hall->StepExit(C,T,Dt,!InShop()&&!AtHome()&&!IsMapBusy());
         if(Hall->Inside||Hall->Lift.Occupied)V.Current=Hall;
         else if(Range<Limit&&FMath::Abs(P.Z-Door.Front.Z)<218.){V.Prompt=Hall;Limit=Range;}
     }

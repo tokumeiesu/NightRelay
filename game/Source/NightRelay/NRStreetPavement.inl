@@ -60,7 +60,7 @@ struct FPavement {
     }
     // Highest surface when several coplanar approaches overlap. For a
     // point on the verge return the closest point on the mesh boundary.
-    bool Sample(const FVector2D& P,double Margin,double& Height,double& Gap,bool Lowest=false)const{
+    bool Sample(const FVector2D& P,double Margin,double& Height,double& Gap,bool Lowest=false,double Expected=0.,double MaxDz=-1.)const{
         if(!Safe(P)||!(Margin>=0.&&Margin<=32000.))return false;
         const auto L=Key(P-FVector2D(Margin,Margin)),H=Key(P+FVector2D(Margin,Margin));
         Gap=Margin+.001;Height=-1.e12;
@@ -73,6 +73,11 @@ struct FPavement {
                 const double T=Cross(FVector2D(R.B-R.A),Delta)/R.Det;
                 if(S>=-1.e-6&&T>=-1.e-6&&S+T<=1.000001){
                     const double Z=R.A.Z+(R.B.Z-R.A.Z)*S+(R.C.Z-R.A.Z)*T;
+                    if(MaxDz>=0.){
+                        if(FMath::Abs(Expected-Z)>MaxDz)continue;
+                        if(Gap>0.||FMath::Abs(Expected-Z)<FMath::Abs(Expected-Height))Height=Z;
+                        Gap=0.;continue;
+                    }
                     Height=Gap<=0.?(Lowest?FMath::Min(Height,Z):FMath::Max(Height,Z)):Z;Gap=0.;continue;
                 }
                 if(!Margin||Gap<=0.)continue;
@@ -81,12 +86,19 @@ struct FPavement {
                     const double U=FMath::Clamp(((P-FVector2D(A))|Axis)/FMath::Max(.01,Axis.SizeSquared()),0.,1.);
                     const auto Q=FMath::Lerp(A,B,U);
                     const double D=(FVector2D(Q)-P).SizeSquared();
-                    if(D<Gap*Gap){Gap=FMath::Sqrt(D);Height=Q.Z;}
+                    if(MaxDz>=0.&&FMath::Abs(Q.Z-Expected)>MaxDz)return;
+                    if(D<Gap*Gap||(MaxDz>=0.&&FMath::IsNearlyEqual(D,Gap*Gap,.0001)&&
+                       FMath::Abs(Q.Z-Expected)<FMath::Abs(Height-Expected))){Gap=FMath::Sqrt(D);Height=Q.Z;}
                 };
                 Edge(R.A,R.B);Edge(R.B,R.C);Edge(R.C,R.A);
             }
         }
         return Gap<=Margin;
+    }
+    // Select the storey before evaluating the closest verge. Taking the
+    // tallest hit first can pull a ground-level curb up to a flyover.
+    bool SampleAt(const FVector2D& P,double Expected,double MaxDz,double Margin,double& Z,double& Gap)const{
+        return FMath::IsFinite(Expected)&&MaxDz>=0.&&Sample(P,Margin,Z,Gap,false,Expected,MaxDz);
     }
 };
 } // namespace NRStreets

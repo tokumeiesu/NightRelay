@@ -14,9 +14,10 @@ static void PlaceFace(FNRMeshData& Mesh, NRStreets::FPavement& Installed,
     Installed.Visit(Low,High,[&](const NRStreets::FPavement::FTriangle& Old) {
         if (Cut && Free.empty()) return;
         const Triangle Clip{{{Old.A.X,Old.A.Y},{Old.B.X,Old.B.Y},{Old.C.X,Old.C.Y}}};
-        if(!NRSheet::SameLayer(P,Q,R,Det,Old,Src,Clip,46.))return;
+        Polygon Band;
+        if(!NRSheet::SameLayer(P,Q,R,Det,Old,Src,Clip,46.,&Band))return;
         if (!Cut) { Free.emplace_back(Src.begin(),Src.end());Cut=true; }
-        subtract(Free,Clip);
+        if(Band.empty())subtract(Free,Clip);else subtractShape(Free,Band);
     });
     auto Submit=[&](int32 I,int32 J,int32 K) {
         const FVector& U=Mesh.V[I];const FVector& V=Mesh.V[J];const FVector& W=Mesh.V[K];

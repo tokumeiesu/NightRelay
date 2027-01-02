@@ -68,6 +68,33 @@ inline void Sight(FParts& Body,bool Zoom){
     Body.Torus({End,0,Z},P::ForwardVector,Zoom?2.9:2.25,.12,Copper,24,6);
     Body.Tube({End-.1,0,Z},{End-.16,0,Z},.15,Lit(C(1.f,.076f,.041f)),8);
 }
+inline FVector MagCentre(int32 K){
+    return K==NRAction::Pistol?P(-.24,0.,-.84):K==NRAction::Marksman?P(12.7,0.,1.):P(13.45,0.,-4.);
+}
+inline void Magazine(int32 K,FParts& Clip){
+    const bool Zoom=K==NRAction::Marksman;
+    if(K==NRAction::Pistol){
+        Clip.Cushion({-.7,0.,-6.67},{5.3,3.65,1.24},.26,Oxide);
+        Clip.Box({0.,0.,-.54},{3.71,2.64,11.3},Alloy(C(.086f,.099f,.114f)),{-14.,0.,0.});
+    }else{
+        Clip.Cushion({12.7,0.,Zoom?1.:-1.89},{6.77,4.04,Zoom?8.:14.5},.53,Grip,{8,0,0});
+        for(double S:{-1.,1.})for(int I=0;I<3;I++)
+            Clip.Box({10.97+I*1.67,S*2.02,Zoom?1.:-2.},{.46,.23,Zoom?6.:12.},Oxide,{8,0,0});
+        if(!Zoom)Clip.Cushion({14.86,0.,-10.56},{7.1,4.24,5.79},.42,Oxide,{21,0,0});
+    }
+}
+// Loose magazines reuse the installed magazine mesh, cached in centre space.
+inline void LooseMagazine(FParts& Sink,int32 K,FVector Position,FQuat Turn){
+    static FParts Cache[NRAction::WeaponCount];
+    auto& Mesh=Cache[K];
+    if(Mesh.V.IsEmpty())Magazine(K,Mesh);
+    const int32 Base=Sink.V.Num();
+    const auto Centre=MagCentre(K);
+    for(int32 I=0;I<Mesh.V.Num();++I)
+        Sink.Vertex(Position+Turn.RotateVector(Mesh.V[I]-Centre),Turn.RotateVector(Mesh.N[I]),
+            Turn.RotateVector(Mesh.T[I].TangentX),Mesh.UV[I],Mesh.Tint[I]);
+    for(int32 J:Mesh.I)Sink.I.Add(J+Base);
+}
 inline void Firearm(int32 K,FParts& B,FParts& Slide,FParts& Clip){
     const bool Pistol=K==0,Pump=K==2,Zoom=K==3;
     const double End=Muzzle(K);
@@ -94,8 +121,7 @@ inline void Firearm(int32 K,FParts& B,FParts& Slide,FParts& Clip){
         Slide.Box({15.,0.,9.62},{1.2,.46,1.11},Coal);
         Slide.Box({14.31,0.,9.86},{.19,.33,.31},Glow);
         Slide.Box({3.,1.84,7.9},{4.2,.2,1.76},Cut);
-        Clip.Cushion({-.7,0.,-6.67},{5.3,3.65,1.24},.26,Oxide);
-        Clip.Box({0.,0.,-.54},{3.71,2.64,11.3},Alloy(C(.086f,.099f,.114f)),{-14.,0.,0.});
+        Magazine(K,Clip);
         return;
     }
     B.Cushion({5.83,0,6.97},{27.8,5.12,6.73},.84,Paintwork);
@@ -124,10 +150,7 @@ inline void Firearm(int32 K,FParts& B,FParts& Slide,FParts& Clip){
         Clip.Tube({0,0,-.98},{0,0,-7.12},1.02,Paint(C(.53f,.052f,.026f)),12);
         Clip.Tube({0,0,0},{0,0,-1.52},1.1,Copper,12);
     }else{
-        Clip.Cushion({12.7,0.,Zoom?1.:-1.89},{6.77,4.04,Zoom?8.:14.5},.53,Grip,{8,0,0});
-        for(double S:{-1.,1.})for(int I=0;I<3;I++)
-            Clip.Box({10.97+I*1.67,S*2.02,Zoom?1.:-2.},{.46,.23,Zoom?6.:12.},Oxide,{8,0,0});
-        if(!Zoom)Clip.Cushion({14.86,0.,-10.56},{7.1,4.24,5.79},.42,Oxide,{21,0,0});
+        Magazine(K,Clip);
         Sight(B,Zoom);
     }
     if(Zoom){

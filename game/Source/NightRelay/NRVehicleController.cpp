@@ -1,6 +1,11 @@
 #include "NRVehicleController.h"
 #include "NREconomy.h"
 #include "NRGameplayUI.h"
+#include "NRStoryMod.h"
+#include "NRStoryUI.h"
+#include "NRCompanion.h"
+#include "NRCompanionUI.h"
+#include "NRCompanionWorld.h"
 #include "NRVehicleImpact.h"
 #include "NRMovingPanel.h"
 #include "NRAudio.h"
@@ -161,11 +166,11 @@ void ANRVehicleController::SpawnRoadVehicle(bool Bus){
                 Car->SetTrim(Choice);
                 if(!Bus)Car->SetModelKey(DesiredKey);
                 bCurrentBus=Bus;
-                ClientMessage(FString::Printf(TEXT("%s   /   E   乗車"),Bus?TEXT("路線バス"):kDriveModelLabels[SelectedCar%kNumDriveModels]));return;
+                ClientMessage(FString::Printf(TEXT("%s   /   F   乗車"),Bus?TEXT("路線バス"):kDriveModelLabels[SelectedCar%kNumDriveModels]));return;
             }
         }
         if((Choice==0&&!bCurrentBus)||(Bus&&bCurrentBus)||Cast<ANRPlayerRoadPawn>(Previous)){
-            ClientMessage(TEXT("近くに駐車中の車両があります。E で乗車できます"));return;
+            ClientMessage(TEXT("近くに駐車中の車両があります。F で乗車できます"));return;
         }
     }
     if(!Bus||!SpawnOptionalChaos(C,Bus)){
@@ -183,7 +188,7 @@ void ANRVehicleController::SpawnRoadVehicle(bool Bus){
     bCurrentBus=Bus;
     if(IsValid(Previous)&&Previous!=TestVehicle.Get())Previous->Destroy();
     VehicleBoom=nullptr;VehicleCamera=nullptr;
-    ClientMessage(TEXT("車両を用意しました。近づいて E で乗車できます"));
+    ClientMessage(TEXT("車両を用意しました。近づいて F で乗車できます"));
 }
 #if !UE_BUILD_SHIPPING
 bool ANRVehicleController::AdoptVisitQAVehicle(APawn* NewCar){
@@ -210,18 +215,35 @@ void ANRVehicleController::InteractVehicle(){
     if(!Leaving){
         if(GM&&GM->LocalServices().IsRiding()){GM->TransitInteract(this);return;}
         if(!InCraft()&&GM&&GM->UseOpening(this))return;
-        if(GM&&(GM->AtHome()||GM->InsideBuilding()||GM->InShop()))return;
+        if(GM&&(GM->AtHome()||GM->InsideBuilding()||GM->InShop())){
+            if(NRStoryMod::ActiveMod()&&!NRStoryMod::Get().Progress.ActiveDialogueId.IsEmpty()&&NRStoryMod::Get().NearbyAnchorDistM>=0.&&NRStoryMod::Get().NearbyAnchorDistM<=60.){
+                NRStoryUI::OpenDialogue(GM,NRStoryMod::Get().Progress.ActiveDialogueId);
+            }
+            return;
+        }
         if(InteractCraft())return;
         if(GM&&(GM->TransitInteract(this)||GM->RetailDoor(this)))return;
     }
     auto* V=TestVehicle.Get();auto* C=Leaving?Driver.Get():Cast<ANRCharacter>(GetPawn());
-    if(!IsValid(V)||!IsValid(C)||!GM)return;
+    if(!Leaving&&GM&&NRStoryMod::ActiveMod()&&!NRStoryMod::Get().Progress.ActiveDialogueId.IsEmpty()&&
+       NRStoryMod::Get().NearbyAnchorDistM>=0.&&NRStoryMod::Get().NearbyAnchorDistM<=60.){
+        // Prefer vehicle boarding when very close to a parked car door, otherwise story event!
+        const bool NearCar=IsValid(V)&&IsValid(C)&&FVector::DistSquared(C->GetActorLocation(),V->GetActorLocation())<=FMath::Square(bCurrentBus?805.:548.);
+        if(!NearCar){NRStoryUI::OpenDialogue(GM,NRStoryMod::Get().Progress.ActiveDialogueId);return;}
+    }
+    if(!IsValid(V)||!IsValid(C)||!GM){
+        if(!Leaving&&IsValid(C))C->UseGear();
+        return;
+    }
     auto* Road=Cast<ANRPlayerRoadPawn>(V);
     if((Road?!Road->CanExit():V->GetVelocity().Size()>85.)){
         if(Leaving)ClientMessage(TEXT("降車する前に停車してください"));return;
     }
     if(!Leaving&&(!GM->GroundGameplayReady()||C->IsTransitManaged()||!C->GetCharacterMovement()->IsMovingOnGround()||
-        FVector::DistSquared(C->GetActorLocation(),V->GetActorLocation())>FMath::Square(bCurrentBus?805.:548.)))return;
+        FVector::DistSquared(C->GetActorLocation(),V->GetActorLocation())>FMath::Square(bCurrentBus?805.:548.))){
+        if(IsValid(C))C->UseGear();
+        return;
+    }
     BeginDriverMove(C,V,Leaving);
 }
 void ANRVehicleController::ToggleWipers(){
@@ -247,9 +269,11 @@ void ANRVehicleController::OpenSessionMenu(){
     if(auto* H=HUDOf(this))H->GameMenu();
 }
 bool ANRVehicleController::InputKey(const FInputKeyEventArgs& P){
-    if(NRGameplayUI::IsAnyOpen()){
-        if(P.Event==IE_Pressed&&(P.Key==EKeys::Escape||P.Key==EKeys::Gamepad_Special_Right||P.Key==EKeys::F4||P.Key==EKeys::F2)){
+    if(NRGameplayUI::IsAnyOpen()||NRStoryUI::IsOpen()||NRCompanionUI::IsOpen()){
+        if(P.Event==IE_Pressed&&(P.Key==EKeys::Escape||P.Key==EKeys::Gamepad_Special_Right||P.Key==EKeys::F4||P.Key==EKeys::F2||P.Key==EKeys::F3||P.Key==EKeys::F1)){
             NRGameplayUI::CloseAll();
+            NRStoryUI::Close();
+            NRCompanionUI::Close();
             return true;
         }
         return Super::InputKey(P);
@@ -264,8 +288,76 @@ bool ANRVehicleController::InputKey(const FInputKeyEventArgs& P){
         }
         if(!H->IsMapOpen()&&!H->IsEquipmentOpen()&&P.Event==IE_Pressed){
             auto* GM=GetWorld()?GetWorld()->GetAuthGameMode<ANRGameMode>():nullptr;
+            if(P.Key==EKeys::F1&&GM){NRCompanionUI::OpenHub(GM,0);return true;}
             if(P.Key==EKeys::F4&&GM){NRGameplayUI::OpenClockDial(GM);return true;}
+            if(P.Key==EKeys::F3&&GM){NRStoryUI::OpenStoryHub(GM,0);return true;}
             if((P.Key==EKeys::F2||(P.Key==EKeys::B&&GM&&!GM->InShop()))&&GM){NRGameplayUI::OpenEconomyHub(GM,0);return true;}
+            // [Q]: Capture nearest wild 3D anomaly (Palworld no-consent, region-locked) when not holding Grapple gadget
+            if(P.Key==EKeys::Q&&!InVehicle()&&!InCraft()&&NRCompanion::Enabled()&&NRCompanion::Get().HotbarIndex!=8){
+                if(APawn* PP=GetPawn()){
+                    NRCompanionWorld::TryCaptureNearestWild(PP->GetActorLocation(),FPlatformTime::Seconds());
+                    return true;
+                }
+            }
+            // [Space] while airborne -> toggle Glider gliding (or updraft boost with fly companion)
+            if(P.Key==EKeys::SpaceBar&&!InVehicle()&&!InCraft()){
+                if(auto* C=Cast<ANRCharacter>(GetPawn())){
+                    if(!C->GetCharacterMovement()->IsMovingOnGround()&&!C->InWater()&&!C->Swinging()){
+                        C->ToggleGlider();
+                        return true;
+                    }
+                }
+            }
+            // [1..4]: Genshin-style live 4-character switch when Story MOD is loaded
+            if(NRCompanion::Enabled()&&!InVehicle()&&!InCraft()&&
+               (P.Key==EKeys::One||P.Key==EKeys::Two||P.Key==EKeys::Three||P.Key==EKeys::Four)){
+                const int32 Target=(P.Key==EKeys::One)?0:(P.Key==EKeys::Two)?1:(P.Key==EKeys::Three)?2:3;
+                const auto* SMod=NRStoryMod::ActiveMod();
+                if(SMod&&SMod->Characters.IsValidIndex(Target)){
+                    if(auto* C=Cast<ANRCharacter>(GetPawn())){
+                        auto& CS=NRCompanion::Get();
+                        const int32 Prev=FMath::Clamp(CS.ActiveCharSlot,0,3);
+                        CS.CharHp[Prev]=C->Gear().health;
+                        CS.CharStamina[Prev]=C->GetStamina();
+                        CS.CharGun[Prev]=C->ActiveGun();
+                        CS.ActiveCharSlot=Target;
+                        auto Snap=C->Snapshot();
+                        Snap.health=FMath::Clamp(CS.CharHp[Target],20.,100.);
+                        Snap.outfit=Target%4;
+                        C->Restore(Snap);
+                        C->SelectGun(CS.CharGun[Target]);
+                        NRCompanion::Save();
+                        NREconomy::Get().Toast(FString::Printf(TEXT("キャラ切替 [%d]: %s (%s)"),
+                            Target+1,*SMod->Characters[Target].Name,*SMod->Characters[Target].Element),FPlatformTime::Seconds(),2.4);
+                        return true;
+                    }
+                }
+            }
+            // [E]: Summon / recall active companion (only when a Story MOD is loaded!)
+            if(P.Key==EKeys::E&&!InVehicle()&&!InCraft()&&NRCompanion::Enabled()){
+                auto& CS=NRCompanion::Get();
+                if(auto* Active=NRCompanion::SummonedCompanion()){
+                    CS.bSummoned=!CS.bSummoned;
+                    NREconomy::Get().Toast(FString::Printf(TEXT("%s を%sしました"),*Active->Name,CS.bSummoned?TEXT("召喚"):TEXT("撤収")),FPlatformTime::Seconds(),2.4);
+                }else{
+                    NREconomy::Get().Toast(TEXT("お供が編成されていません（[F1] ボックス / [Q] 捕獲）"),FPlatformTime::Seconds(),2.6);
+                }
+                return true;
+            }
+            // Mouse Wheel: cycle weapons, melee & Spider-Man grapple/swing gadget
+            if((P.Key==EKeys::MouseScrollUp||P.Key==EKeys::MouseScrollDown)&&!InVehicle()&&!InCraft()){
+                if(auto* C=Cast<ANRCharacter>(GetPawn())){
+                    auto& CS=NRCompanion::Get();
+                    const int32 Delta=(P.Key==EKeys::MouseScrollUp)?1:-1;
+                    CS.HotbarIndex=(CS.HotbarIndex+Delta+NRCompanion::kHotbarCount)%NRCompanion::kHotbarCount;
+                    const auto& Item=NRCompanion::kHotbar[CS.HotbarIndex];
+                    if(Item.EquipSlot==2)C->SelectGun(Item.GunIdx);
+                    else if(Item.EquipSlot==3)C->Equip(0); // Grapple ready (Q to swing)
+                    else C->Equip(Item.EquipSlot);
+                    NREconomy::Get().Toast(FString::Printf(TEXT("装備切替: %s [%s]"),Item.Name,Item.Tag),FPlatformTime::Seconds(),1.8);
+                    return true;
+                }
+            }
             if(P.Key==EKeys::LeftMouseButton&&bShowMouseCursor&&GM){
                 float MX=0.f,MY=0.f;int32 VW=0,VH=0;
                 GetViewportSize(VW,VH);

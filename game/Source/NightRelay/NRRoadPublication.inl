@@ -132,6 +132,8 @@ void ANRGameMode::PrepareRoadPublication(){
             if(Road.Foot)Builder.Treads();
         }
         if(!Pieces.Count())continue;
+        Pieces.ConformGround(CorridorGraph);
+        if(!Pieces.HasFaces())continue;
         auto* Mesh=Pieces.Publish(GetWorld(),SurfaceMaterial,true,CityAsphaltMaterial.Get());
         if(!Mesh){Failed=true;break;}
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);Mesh->SetVisibility(false);

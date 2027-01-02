@@ -49,7 +49,8 @@ template<class A,class B> inline bool overlaps(const A& a,const B& b) {
 }
 // Split a convex subject against the three supporting half-planes. Once
 // outside an edge a piece is ours, so it is never split by the other edges.
-inline void subtract(Pieces& pieces,const Triangle& clip) {
+template<class Shape> inline void subtractShape(Pieces& pieces,const Shape& clip) {
+    if(clip.size()<3 || std::abs(twiceArea(clip))<.01)return;
     const double sign=twiceArea(clip)>=0.?1.:-1.;
     for(size_t k=pieces.size();k-- > 0;){
         if(!overlaps(pieces[k],clip))continue;
@@ -57,8 +58,8 @@ inline void subtract(Pieces& pieces,const Triangle& clip) {
         current.swap(pieces[k]);
         if(k+1!=pieces.size())pieces[k].swap(pieces.back());
         pieces.pop_back();
-        for(size_t edge=0;edge<3 && current.size()>=3;++edge) {
-            const Point a=clip[edge],b=clip[(edge+1)%3];
+        for(size_t edge=0;edge<clip.size() && current.size()>=3;++edge) {
+            const Point a=clip[edge],b=clip[(edge+1)%clip.size()];
             Polygon outside,inside;
             outside.reserve(current.size()+1);inside.reserve(current.size()+1);
             Point p=current.back();
@@ -79,4 +80,5 @@ inline void subtract(Pieces& pieces,const Triangle& clip) {
         }
     }
 }
+inline void subtract(Pieces& pieces,const Triangle& clip){subtractShape(pieces,clip);}
 } // namespace NRPavementCut

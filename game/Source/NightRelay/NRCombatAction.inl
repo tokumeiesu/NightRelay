@@ -16,6 +16,7 @@ void ANRCharacter::InterruptSequence(){
     Action.LensReturn=0.;Action.Optic=0.;Action.Hold=0.;
 }
 void ANRCharacter::ClearAction(bool Hard){
+    Action.Exchange=NRCombat::FExchange{};SwapDelay=0.f;
     if(Hard)Action.Follow=NRCombat::FFollow{};
     InterruptSequence();
     ReleaseControls();PoseDelay=0.f;Loading=Raise=Recoil=0.f;
@@ -26,13 +27,13 @@ void ANRCharacter::ClearAction(bool Hard){
         HotFX->SetVisibility(false);ActionFX->SetVisibility(false);
     }else{
         Action.Slash=NRCombat::FSlash{};Action.Cover=NRCombat::FCover{};
-        Action.Focus.Reset();Action.Trail.Reset();Action.Aim=Action.Flow=Action.Lock=Action.Stability=0.;
-        Action.Bolt=0.;Action.SinceShot=10.;Action.Counter=0.;Action.Heavy=0.;
+        Action.Duel=NRCombat::FDuel{};Action.Focus.Reset();Action.Trail.Reset();Action.Aim=Action.Flow=Action.Lock=Action.Stability=0.;
+        Action.Bolt=10.;Action.SpentCase=INDEX_NONE;Action.ReloadLatched=false;Action.bPendingPress=false;Action.SinceShot=10.;Action.Counter=0.;Action.Heavy=0.;Action.Wave=NRCombat::FGroundWave{};
     }
 }
 void ANRCharacter::StopForPanel(){
-    ReleaseControls();InterruptSequence();Action.Aim=0.;Action.Focus.Reset();
-    Action.Cover.Stuck=false;Action.Slash=NRCombat::FSlash{};Action.Flow=0.;Action.Trail.Reset();
+    ReleaseControls();InterruptSequence();Action.ReloadLatched=false;Action.bPendingPress=false;Action.Aim=0.;Action.Focus.Reset();
+    Action.Duel=NRCombat::FDuel{};Action.Counter=0.;Action.Cover.Stuck=false;Action.Slash=NRCombat::FSlash{};Action.Flow=0.;Action.Trail.Reset();
     if(IsPlayerControlled())GetCharacterMovement()->bOrientRotationToMovement=!InFirstPerson();
 }
 void ANRCharacter::ResolveContact(ANRCharacter* Other,const FHitResult& Hit,FVector Dir,float Power,double Factor){
@@ -92,6 +93,7 @@ void ANRCharacter::FollowShot(float D){
     if(Fly.Clock>Fly.Flight+.66){Fly=NRCombat::FFollow{};Action.Hold=0.;Action.LensReturn=.28;}
 }
 
+#include "NRDuel.inl"
 void ANRCharacter::StartAttack(){
     if(!IsMelee()||(!bNPCPreview&&(!IsPlayerControlled()||MenuActive()))||Action.Follow.Active())return;
     if(!bNPCPreview){
@@ -109,6 +111,17 @@ void ANRCharacter::StartAttack(){
     S=NRCombat::FSlash{};S.Frame=Riposte?7.:0.;S.EndFrame=24.;S.LastPress=S.Frame;
     S.Speed=(Gun==NRAction::Baton?1.42:1.)*(Riposte?1.18:1.);
     S.Yaw=bNPCPreview?GetActorRotation().Yaw:GetControlRotation().Yaw;
+    if(bNPCPreview){
+        if(auto* Target=Opponent.Get())Target->Action.Duel.Remember(this);
+    }else if(Riposte){
+        if(const auto* Rival=Action.Duel.Redirect.Get()){
+            const auto Delta=Rival->GetActorLocation()-GetActorLocation();
+            const double Turn=FRotator::NormalizeAxis(Delta.Rotation().Yaw-S.Yaw);
+            if(!Rival->IsHidden()&&Rival->Inventory.health>0.&&Delta.SizeSquared()<205.*205.&&FMath::Abs(Turn)<65.)
+                S.Yaw+=FMath::Clamp(Turn,-29.,29.);
+        }
+        Action.Duel.Redirect.Reset();
+    }
     S.bHeldChain=bTrigger;S.LastX=NRCombatMotion::Advance(S.Frame);
     Action.Charged=Riposte;Action.Counter=0.;Action.Hold=0.;Action.Cover.Stuck=false;Action.Trail.Reset();
     bSprinting=false;PoseDelay=0;GetCharacterMovement()->StopMovementImmediately();
@@ -126,9 +139,23 @@ void ANRCharacter::BladeTest(FVector A,FVector B,int32 Strike){
     bool Impact=GetWorld()->LineTraceSingleByChannel(Hit,Pivot,A,ECC_Visibility,Q);
     if(!Impact)Impact=NRImpact::Trace(GetWorld(),Pivot,A,Hit);
     if(!Impact){
-        Impact=GetWorld()->SweepSingleByChannel(Hit,A,B,FQuat::Identity,ECC_Visibility,
-            FCollisionShape::MakeSphere(Gun==NRAction::Baton?5.6f:4.3f),Q);
-        Impact=NRImpact::Trace(GetWorld(),A,B,Hit)||Impact;
+        const float Radius=Gun==NRAction::Baton?5.6f:4.3f;
+        const auto Shape=FCollisionShape::MakeSphere(Radius);
+        auto TestSpan=[&](FVector Start,FVector End){
+            FHitResult Part;
+            bool Found=GetWorld()->SweepSingleByChannel(Part,Start,End,FQuat::Identity,ECC_Visibility,Shape,Q);
+            Found=NRImpact::Trace(GetWorld(),Start,End,Part)||Found;
+            if(Found)Hit=Part;
+            return Found;
+        };
+        // Fill the strip swept between angled samples from grip to tip.
+        // Ignore discontinuities (root teleport or a fresh striking cut).
+        const double Gap=FMath::Max(FVector::Dist(S.LastTip,B),FVector::Dist(S.LastBase,A));
+        const int32 Slices=Fresh||Gap>75.?1:FMath::Clamp(FMath::CeilToInt(Gap/(1.65*Radius)),1,10);
+        for(int32 I=1;I<=Slices&&!Impact;++I){
+            const double T=double(I)/Slices;
+            Impact=TestSpan(FMath::Lerp(S.LastBase,A,T),FMath::Lerp(S.LastTip,B,T));
+        }
     }
     FVector End=B;
     if(Impact){
@@ -153,11 +180,13 @@ void ANRCharacter::BladeTest(FVector A,FVector B,int32 Strike){
     }
     S.LastBase=A;S.LastTip=B;
 }
+#include "NRGroundWave.inl"
 void ANRCharacter::StepAttack(float D){
     auto& S=Action.Slash;
     if(!S.Active())return;
     if(!IsMelee()||(!bNPCPreview&&MenuActive())){S=NRCombat::FSlash{};return;}
     if(S.Pause>0.){S.Pause=FMath::Max(0.,S.Pause-D);return;}
+    if(S.bDeflected&&S.Recover<=0.)S.Recover=.0001;
     if(S.Recover>0.){
         S.Recover=FMath::Min(1.,S.Recover+D*(Gun==NRAction::Saber?3.65:5.1));
         if(S.Recover>=1.){S=NRCombat::FSlash{};Action.Charged=false;PoseDelay=0;}
@@ -211,16 +240,27 @@ void ANRCharacter::StepAttack(float D){
         if(Before<123.&&F>=123.){
             FHitResult Floor;
             const FVector Center=GetActorLocation()+Facing*67.;
-            const bool Ground=GetWorld()->LineTraceSingleByChannel(Floor,Center+FVector(0,0,58),Center-FVector(0,0,Half+96.),ECC_Visibility,FloorQ);
+            FCollisionObjectQueryParams GroundTypes;
+            GroundTypes.AddObjectTypesToQuery(ECC_WorldStatic);
+            GroundTypes.AddObjectTypesToQuery(ECC_WorldDynamic);
+            const bool Ground=GetWorld()->LineTraceSingleByObjectType(Floor,Center+FVector(0,0,58),Center-FVector(0,0,Half+96.),GroundTypes,FloorQ);
             S.bGrounded=Ground&&Floor.ImpactNormal.Z>.48;
             if(S.bGrounded){
                 Action.Heavy=.87;Action.Thump=.36;Action.Slam=Floor.ImpactPoint;Action.Up=Floor.ImpactNormal;
+                Action.Wave.Begin(S);
                 HitFeedback(Floor,-Floor.ImpactNormal,4);ActionAudio(6);
             }
         }
         if(Before<173.&&F>=173.&&LongBlade)ActionAudio(1);
         if(F>=S.EndFrame){
             const float Cost=S.Step==2?25.f:9.f;
+            if(bNPCPreview&&S.Step==0&&!S.bDeflected&&bInRange&&Opponent.IsValid()&&
+                Response<=0.&&((uint32(PersonSeed)+uint32(Action.Seconds*2.))%3u)==0){
+                auto* Rival=Opponent.Get();
+                const auto Offset=Rival->GetActorLocation()-GetActorLocation();
+                if(Rival->Inventory.health>0.&&Offset.SizeSquared()<156.*156.&&
+                    FVector::DotProduct(Offset.GetSafeNormal2D(),Facing)>.74)S.Queued=1.;
+            }
             if(S.Step<(LongBlade?3:2)&&(S.Queued>0.||(bTrigger&&S.bHeldChain))&&Stamina>=Cost){
                 S.Step++;Stamina-=Cost;S.Queued=0.;S.LastPress=F;
                 S.EndFrame=S.Step==1?45.:S.Step==2?59.:194.;
@@ -307,7 +347,7 @@ void ANRCharacter::UpdateAim(float D){
     const bool Ready=Weapon&&bAiming&&Loading<=0&&SwapDelay<=0&&!Action.Follow.Active()&&!MenuActive();
     Action.Hold=Action.bAimHeld&&Loading<=0&&!Action.Follow.Active()?Action.Hold+D:0.;
     Action.Aim=FMath::FInterpConstantTo(Action.Aim,Ready?1.:0.,D,Ready?3.7:5.);
-    const bool Magnify=Ready&&Gun==NRAction::Marksman&&Action.Hold>.28&&Action.LensReturn<=0.&&Action.SinceShot>.52;
+    const bool Magnify=Ready&&Gun==NRAction::Marksman&&Action.Hold>.28&&Action.LensReturn<=0.&&Action.SinceShot>.52&&Action.Bolt>=NRCombat::CycleEnd(Gun);
     Action.Optic=FMath::FInterpConstantTo(Action.Optic,Magnify?1.:0.,D,Magnify?2.6:5.);
     Action.Stability=FMath::FInterpConstantTo(Action.Stability,Ready&&GetVelocity().Size2D()<22.?1.:0.,D,Ready?1.35:4.);
     Action.FocusPoll-=D;
@@ -333,19 +373,25 @@ void ANRCharacter::UpdateAim(float D){
 void ANRCharacter::UpdateAction(float D){
     Action.Seconds+=D;Action.SinceShot+=D;
     auto Count=[D](double& Value){Value=FMath::Max(0.,Value-D);};
+    const bool WaveLive=Action.Heavy>0.;
     Count(Action.Warn);Count(Action.Thump);Count(Action.Heavy);Count(Action.Counter);Count(Action.HitPulse);
     Count(Action.GuardFlash);Count(Action.ScoreTime);Count(Action.Chain);Count(Action.LensReturn);Count(Action.Empty);
     if(Action.Chain<=0.&&!Action.Slash.Active())Action.HitCount=0;
+    if(WaveLive){
+        if(!MenuActive()&&Inventory.health>0.)StepGroundWave(.87-Action.Heavy);
+        else Action.Heavy=0.;
+        if(Action.Heavy<=0.)Action.Wave=NRCombat::FGroundWave{};
+    }
     Action.Flinch=FMath::FInterpTo(Action.Flinch,0.,D,7.6);
     if(Inventory.health<=0.)return;
     if(!bNPCPreview){
         if(MenuActive()||!Armed()){
             if(Action.Slash.Active()||Action.Follow.Active()||Action.Optic>0.||InCover())StopForPanel();
         }
-        FollowShot(D);UpdateCover(D);UpdateAim(D);
+        FollowShot(D);UpdateCover(D);UpdateAim(D);UpdateDuel();
     }
     if(IsMelee()||Action.Slash.Active()){
-        const bool Block=IsMelee()&&bAiming&&!Action.Slash.Active()&&Stamina>1.f;
+        const bool Block=IsMelee()&&SwapDelay<=0&&bAiming&&!Action.Slash.Active()&&Stamina>1.f;
         Action.Slash.Guard=FMath::FInterpConstantTo(Action.Slash.Guard,Block?1.:0.,D,7.);
         StepAttack(D);
     }
@@ -353,7 +399,7 @@ void ANRCharacter::UpdateAction(float D){
 }
 
 bool ANRCharacter::TrackCamera(float D,FMinimalViewInfo& Out){
-    if(bNPCPreview||bTransitManaged||MenuActive()||Inventory.health<=0.)return false;
+    if(bNPCPreview||bTransitManaged||MenuActive())return false;
     using V=FVector;
     auto& A=Action;
     const V Origin=GetActorLocation();
@@ -375,15 +421,35 @@ bool ANRCharacter::TrackCamera(float D,FMinimalViewInfo& Out){
         Out.Rotation=FQuat::Slerp(Out.Rotation.Quaternion(),Rot.Quaternion(),Alpha).Rotator();
         Out.FOV=float(FMath::Lerp(double(Out.FOV),Fov,Alpha));
     };
+    if(Inventory.health<=0.){
+        if(bSwimming)return false;
+        // Ground framing follows the same leading shoulder and landing
+        // direction as the rig. Return to the normal arm before respawn.
+        const auto& Hit=A.Reaction;
+        const double Clock=DownTime;
+        const double Down=NRTrack::Ease(Clock,.11,.83);
+        const double Settle=NRTrack::Ease(Clock,.78,3.8);
+        const double Fade=NRTrack::Ease(Clock,0.,.43)*(1.-NRTrack::Ease(Clock,5.,5.97));
+        const V Axis=GetActorQuat().RotateVector(Hit.Landing);
+        const double Hip=-GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+20.;
+        const V At=Origin+Axis*(27.*Down*Hit.Room)+V(0.,0.,FMath::Lerp(27.,Hip+.43*Hit.ShoulderZ,Down));
+        const double Bearing=Look.Yaw+Hit.Side*(24.*Down+14.*Settle);
+        const V Desired=At-FRotator(0.,Bearing,0.).Vector()*(248.-51.*Down+56.*Settle)
+            +V(0.,0.,66.+Down*31.+142.*Settle);
+        const V Pivot=Origin+V(0.,0.,FMath::Lerp(24.,Hip+21.,Down));
+        Blend(Clear(Pivot,Desired,9.),At,64.-9.*Down+8.*Settle,Fade,Hit.Side*Down*(1.-Settle)*3.1);
+        Out.Location=Clear(Pivot,Out.Location,7.);
+        return true;
+    }
     if(A.Follow.Camera()){
         const auto& S=A.Follow;
         const V P=NRActionCamera::Projectile(S);
         const V Dir=(S.B-S.A).GetSafeNormal();
-        const auto Local=FRotationMatrix::MakeFromX(Dir);
+        const auto Local=Dir.Rotation().Quaternion();
         const double T=FMath::Clamp(S.Clock/S.Flight,0.,1.);
         const double End=NRTrack::Ease(T,.77,1.);
         if(S.Victim.IsValid())Q.AddIgnoredActor(S.Victim.Get());
-        const V Offset=Local.TransformVector(V(-53.-End*202.,-7.-End*83.,6.+End*56.));
+        const V Offset=Local.RotateVector(V(-53.-End*202.,-7.-End*83.,6.+End*56.));
         const V Target=Clear(P-Dir*3.,P+Offset,4.);
         Blend(Target,P+Dir*FMath::Lerp(32.,4.,End),34.+End*18.,1.,2.2*FMath::Sin(T*PI*2.));
         if(S.Fired&&S.Clock>S.Flight+.50){
@@ -414,7 +480,17 @@ bool ANRCharacter::TrackCamera(float D,FMinimalViewInfo& Out){
         const double Frame=S.Active()?S.Frame:A.LastFrame;
         auto At=[&](double FCameraKey::*Field){return NRTrack::At(Keys,Frame,Field);};
         const FRotator Angle(0.,S.Active()?S.Yaw:Look.Yaw,0.);
-        const V Center=Origin+Angle.Vector()*At(&FCameraKey::Ahead)+V(0,0,At(&FCameraKey::Level));
+        V Center=Origin+Angle.Vector()*At(&FCameraKey::Ahead)+V(0,0,At(&FCameraKey::Level));
+        // Keep a reacting target in the two-shot. During the tight
+        // wind-up remove the bias to keep the blade and face centred.
+        if(const auto* Opp=A.LastVictim.Get();Opp&&A.Chain>0.&&!Opp->IsHidden()){
+            const auto Relative=Opp->GetActorLocation()-Origin;
+            const auto Target=Origin+Relative*.45+V(0.,0.,At(&FCameraKey::Level)-Opp->Fall*32.);
+            if(Relative.SizeSquared()<278.*278.&&FVector::DotProduct(Relative,Angle.Vector())>0.){
+                const double Close=NRTrack::Ease(Frame,55.,68.)*(1.-NRTrack::Ease(Frame,93.,107.));
+                Center+=((Target-Center)*((1.-Close)*NRTrack::Ease(A.Chain,0.,.32))).GetClampedToMaxSize(36.);
+            }
+        }
         const V Pivot=Origin+V(0,0,FMath::Clamp(At(&FCameraKey::Level),-20.,54.));
         const V Eye=Center-FRotator(0.,Angle.Yaw+At(&FCameraKey::Yaw)*Shoulder,0.).Vector()*At(&FCameraKey::Distance)
             +V(0,0,At(&FCameraKey::Z)-At(&FCameraKey::Level));

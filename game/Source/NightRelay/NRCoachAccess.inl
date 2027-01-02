@@ -78,8 +78,9 @@ void UpdateDoors(FVisual& V,AActor* A){
             if(!V.Steps[J].IsValid())V.Steps[J]=DropStep(Coach,S);
             if(auto* Part=V.Steps[J].Get()){
                 V.Extension=FMath::SmoothStep(.04,.82,StepOpening);
-                const double Depth=(J+.5)*24.;
-                const double Level=77.-(77.-Passage->Landing)*(J+1.)/(Passage->Steps+1.);
+                const int32 Rung=Passage->Steps-J;
+                const double Depth=NRCoachLayout::Run(Passage->Steps,Rung);
+                const double Level=NRCoachLayout::Tread(Passage->Landing,Passage->Steps,Rung);
                 Part->SetVisibility(V.Extension>.01);
                 Part->SetRelativeLocation({X,S*(Y+Depth-(1.-V.Extension)*62.),Level});
             }
@@ -89,7 +90,7 @@ void UpdateDoors(FVisual& V,AActor* A){
         V.Extension=FMath::Max(0.,V.Extension-Dt*2.55);
         for(int32 J=0;J<2;++J)if(auto* Step=V.Steps[J].Get()){
             const auto Old=Step->GetRelativeLocation();
-            Step->SetRelativeLocation({Old.X,V.StepSide*(Y+(J+.5)*24.-(1.-V.Extension)*62.),Old.Z});
+            Step->SetRelativeLocation({Old.X,V.StepSide*(Y+(J+.5)*NRCoachLayout::Depth-(1.-V.Extension)*62.),Old.Z});
             if(V.Extension<.01)Step->SetVisibility(false);
         }
     }
@@ -143,7 +144,7 @@ static bool BeginPassage(ANRCharacter* C,AActor* A,FVisual& V,FCrossing& Move,do
         if(PlatformSpace(C,A,V,Side,AtDoor))Move.Landing=Frame.InverseTransformPosition(AtDoor).Z-Half-3.;
     }
     Move.Steps=FMath::Clamp(FMath::CeilToInt((77.-Move.Landing)/27.)-1,0,2);
-    if(!Exit)Move.Seat=FVector(DoorX(V.Mode)-135.,(Npc?-Side:Side)*77.,Half+82.);
+    if(!Exit)Move.Seat=NRCoachLayout::Place(V.Mode,Npc?-Side:Side,Half);
     Move.Facing=FRotator::NormalizeAxis(C->GetActorRotation().Yaw-A->GetActorRotation().Yaw);
     Move.Approach=FMath::Clamp(FVector::Dist2D(Outside,DoorAt(V,A,Side,58.))/234.,.18,2.6);
     V.Hand=Side;V.Closing=false;V.Stopped=true;
@@ -197,17 +198,21 @@ static bool AdvancePassage(ANRCharacter* C,FVisual& V,FCrossing& Move,double Dt)
     const FVector Velocity=(New-C->GetActorLocation())/FMath::Max(.001,Dt);
     C->SetActorRelativeLocation(P);C->SetActorRelativeRotation(FRotator(0,Yaw,0));
     const double Seated=Blend(Rest-.48,Rest);
-    C->SetRidePose(float(Seated),false,Velocity.GetClampedToMaxSize(277.));
+    const double RiserPhase=FMath::Clamp((Phase-Walk)/(.49+Extra),0.,1.);
+    const double Stride=FMath::Sin(RiserPhase*(Move.Steps+1.)*2.*UE_DOUBLE_PI);
+    auto& Lens=C->PassengerMotion();
+    Lens.Update(X,Y,S,Move.Landing,T,Walk,Move.Clock,Finish,Exit,Move.Clock<Finish,Stride,Move.Seat);
+    C->SetRidePose(float(Seated),false,Velocity.GetClampedToMaxSize(277.),float(Lens.Duck));
     if(T>Walk-.13&&T<Walk+.91){
-        const double Flight=FMath::Clamp((Phase-Walk)/(.49+Extra),0.,1.);
+        const double Flight=RiserPhase;
         // Foot contacts use precisely the same riser heights and depths as
         // the retractable step assembly. Reverse the path when leaving.
         auto Place=[&](int32 Rung,int32 Index){
             const double Lane=(Index?1.:-1.)*10.*(Exit?-S:S);
             if(Rung<=0)return FVector(X+Lane,Start.Y,Move.Landing+9.);
             if(Rung>Move.Steps)return FVector(X+Lane,S*(Y-20.-(Rung-Move.Steps-1.)*27.),86.);
-            return FVector(X+Lane,S*(Y+(Move.Steps-Rung+.5)*24.),
-                FMath::Lerp(Move.Landing,77.,double(Rung)/(Move.Steps+1.))+9.);
+            return FVector(X+Lane,S*(Y+NRCoachLayout::Run(Move.Steps,Rung)),
+                NRCoachLayout::Tread(Move.Landing,Move.Steps,Rung)+9.);
         };
         for(int32 Leg=0;Leg<2;Leg++){
             const int32 First=Leg==0?1:2;
@@ -221,8 +226,16 @@ static bool AdvancePassage(ANRCharacter* C,FVisual& V,FCrossing& Move,double Dt)
     }
     const double Grip=Blend(Walk-.12,Walk+.31)*(1.-Blend(Walk+.52,Walk+.83));
     if(Grip>.001){
-        const FVector Rail(X-58.,S*(Y-24.),196.);
+        const double Resting=FMath::Clamp(Move.Landing+135.,135.,205.);
+        const FVector Rail=NRCoachLayout::Rail(V.Mode,S,FMath::Lerp(Resting,202.,RiserPhase));
         C->ReachHandle(Frame.TransformPosition(Rail),A->GetActorForwardVector(),float(Grip),float(Grip),(Exit?S:-S)>0?1:0);
+    }else if(T>Walk+1.27&&T<Walk+2.34){
+        // Set the aisle hand on the seat edge before transferring the hips.
+        // On the way out the same arm presses down to initiate standing.
+        const double Brace=Blend(Walk+1.30,Walk+1.83)*(1.-Blend(Walk+2.1,Walk+2.34));
+        const double Near=FMath::Sign(Move.Seat.Y);
+        const FVector Palm(Move.Seat.X+14.,Move.Seat.Y-Near*17.,NRCoachLayout::Cushion+2.);
+        C->ReachHandle(Frame.TransformPosition(Palm),A->GetActorUpVector(),float(Brace),.14f,Near>0.?0:1);
     }else C->ReleaseHandle();
     if(Move.Clock<Finish)return false;
     Move.Active=false;

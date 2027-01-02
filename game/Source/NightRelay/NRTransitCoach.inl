@@ -42,15 +42,18 @@ struct FBody {
 }
 // The vestibule is hollow, including on locally imported bodies. No opaque
 // interior liner covers the sliding panels or the passenger windows.
-void FNRTransitScene::LineBus(AActor* Owner,double Length,double Width,double Height){
+void FNRTransitScene::LineBus(AActor* Owner,const FString& Mode){
+    const auto Half=NRCoachLayout::Half(Mode);
+    const double Length=Half.X*2.,Width=Half.Y*2.,Height=Half.Z*2.;
     if(!Owner||!Surface())return;
     NRCoach::FBody B;const FLinearColor Floor(.09f,.104f,.116f),Edge(.92f,.69f,.107f);
-    const double X=Length<1150.?408.:0.;
+    const double X=DoorX(Mode);
     B.Part(0,0,73.,Length-26.,Width-15.,4.,Floor);
     for(double S:{-1.,1.}){
         B.Part(X,S*(Width*.5-8.),75.,132.,18.,2.6,Edge);
-        B.Part(X-58.,S*(Width*.5-24.),77.,3.5,3.5,FMath::Max(20.,Height-107.),Edge);
-        const double Px=X-135.;
+        const auto Bar=NRCoachLayout::Rail(Mode,S,NRCoachLayout::Floor);
+        B.Part(Bar.X,Bar.Y,Bar.Z,3.5,3.5,FMath::Max(20.,Height-107.),Edge);
+        const double Px=NRCoachLayout::SeatX(Mode);
         B.Part(Px,S*77.,78.,9.,39.,36.,Floor);B.Part(Px,S*77.,113.,46.,41.,10.,FLinearColor(.036f,.15f,.21f));
         B.Part(Px-19.,S*77.,123.,8.,41.,57.,FLinearColor(.036f,.15f,.21f));
     }
@@ -93,7 +96,7 @@ bool FNRTransitScene::BuildCoach(AActor* Owner,const FString& Mode){
             B.Part(X,D*W,85.,Span,2.,Tram?48.:22.,Paint);
             B.Part(X,D*W,51.,Span,3.,7.,Dark);
             B.Part(X,D*(W-3.),137.,Span,7.,6.,Seal);
-            const int32 Bays=FMath::Max(1,FMath::RoundToInt(Span/143.));
+            const int32 Bays=NRCoachLayout::Bays(Span);
             for(int32 I=0;I<Bays;++I){
                 const double Pitch=Span/Bays,P=Start+(I+.5)*Pitch;
                 B.Part(P,D*(W-4.),143.,Pitch-6.,3.,116.,Glass,true);
@@ -104,7 +107,8 @@ bool FNRTransitScene::BuildCoach(AActor* Owner,const FString& Mode){
             }
         }
         B.Part(Door,D*(W-10.),76.,134.,21.,1.6,FLinearColor(.95f,.61f,.033f));
-        B.Part(Door-58.,D*(W-24.),77.,3.5,3.5,H-93.,FLinearColor(.92f,.65f,.106f));
+        const auto Bar=NRCoachLayout::Rail(Mode,D,NRCoachLayout::Floor);
+        B.Part(Bar.X,Bar.Y,Bar.Z,3.5,3.5,H-93.,FLinearColor(.92f,.65f,.106f));
         B.Part(0,D*(W-4.),280.,L*2.,8.,H-295.,Shell);
         for(double End:{-1.,1.}){
             const double From=End<0.?-L:Door+66.,To=End<0.?Door-66.:L;

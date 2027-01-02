@@ -186,7 +186,7 @@ struct ANRGameMode::FStreetScenery {
     TFuture<TArray<FProcMeshSection>> Packing;
     TArray<FProcMeshSection> Layers;
     int32 LayerCursor=0;
-    FNRMeshData Mesh,Light,SolidTrunks,Promenade,Furniture;
+    FNRMeshData Mesh,Light,SolidTrunks,Promenade,Furniture,Footways,Skirts;
     FNRPlanting Plants;
     TArray<int32> WalkJobs;
     TArray<FVector> KerbOpenings;
@@ -421,7 +421,7 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
             S.Parcels.Reset();S.Rivers.Reset();S.Stream=FNRMeshData{};S.Divider=FNRMeshData{};
             S.Jobs.Reset();S.Placed.Reset();S.Shapes.Reset();S.HouseRows.Reset();S.Spatial.Reset();
             S.Flow.Reset();S.Plants.Items.Reset();S.Promenade=FNRMeshData{};S.WalkJobs.Reset();S.KerbOpenings.Reset();S.WarningPads.Reset();
-            S.Trees.Reset();S.TreeKeys.Reset();S.Mesh=FNRMeshData{};S.Light=FNRMeshData{};S.SolidTrunks=FNRMeshData{};S.Furniture=FNRMeshData{};
+            S.Trees.Reset();S.TreeKeys.Reset();S.Mesh=FNRMeshData{};S.Footways=FNRMeshData{};S.Skirts=FNRMeshData{};S.Light=FNRMeshData{};S.SolidTrunks=FNRMeshData{};S.Furniture=FNRMeshData{};
         }
         // Only index centre-line positions once. Read the complete road record
         // when it is inside the player's active halo, after it is published.
@@ -676,7 +676,7 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
     #include "NRPlotEdges.inl"
     #include "NRSlopeFurniture.inl"
     NRRoadRuntime::FBatch Scratch;
-    while(S.Cursor<S.Jobs.Num()&&S.Mesh.V.Num()<155000&&S.Divider.V.Num()<102400){
+    while(S.Cursor<S.Jobs.Num()&&(S.Mesh.V.Num()+S.Footways.V.Num()+S.Skirts.V.Num())<155000&&S.Divider.V.Num()<102400){
         if(FPlatformTime::Seconds()>Limit)return;
         const auto& Job=S.Jobs[S.Cursor];const auto& R=Job.Road;
         if(CorridorGraph.OwnsRow(R.SourceKey)){S.Piece=0;++S.Cursor;continue;}
@@ -770,8 +770,8 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
             // Anchor inner curb edge directly to published asphalt when indexed
             // so sidewalks weld tightly to the road without height drift.
             double PaveL=0.,PaveH=0.,GapL=0.,GapH=0.;
-            const double InnerZL=S.Pavement.Sample(FVector2D(L),24.,PaveL,GapL)&&GapL<18.?PaveL:L.Z;
-            const double InnerZH=S.Pavement.Sample(FVector2D(H),24.,PaveH,GapH)&&GapH<18.?PaveH:H.Z;
+            const double InnerZL=S.Pavement.SampleAt(FVector2D(L),L.Z,126.,24.,PaveL,GapL)&&GapL<18.?PaveL:L.Z;
+            const double InnerZH=S.Pavement.SampleAt(FVector2D(H),H.Z,126.,24.,PaveH,GapH)&&GapH<18.?PaveH:H.Z;
             const FVector AnchoredL(L.X,L.Y,InnerZL),AnchoredH(H.X,H.Y,InnerZH);
             const bool Entrance=S.DrivewayBreaks.ContainsByPredicate([&](const auto& Drive){
                 return Distance(FVector2D(Mid),Drive.Key,Drive.Value)<170.+Run*.35;
@@ -797,10 +797,10 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
             }
             // Explicit sidewalks lie slightly above the infill and keep
             // their mapped geometry. Do not paint a second guidance strip.
-            Paving(S.Mesh,X,Y,F,E,Side,U0,U1,W,!HasTactile&&!KnownWalk);
+            Paving(S.Footways,X,Y,F,E,Side,U0,U1,W,!HasTactile&&!KnownWalk);
             // Solid vertical concrete retaining skirt grounds sidewalks firmly down to soil/seawall coping.
             const double SkirtBL=FMath::Min(RawEL-30.,E.Z-150.),SkirtBH=FMath::Min(RawFH-30.,F.Z-150.);
-            Panel(S.Mesh,FVector(E.X,E.Y,SkirtBL),FVector(F.X,F.Y,SkirtBH),F,E,Granite,Side>0);
+            Panel(S.Skirts,FVector(E.X,E.Y,SkirtBL),FVector(F.X,F.Y,SkirtBH),F,E,Granite,Side>0);
             if(NearFork){
                 if(!KnownCurb){
                     const auto Lip0=X+Up*1.2,Lip1=Y+Up*1.2;
@@ -857,12 +857,12 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
     }
     // Keep standalone map walks where there is no occupied road or integrated pavement.
     // draped tightly to the live graded DEM with solid concrete side skirts.
-    if(StreetWalkEpoch==RegionEpoch&&S.Mesh.V.Num()<168000){
+    if(StreetWalkEpoch==RegionEpoch&&(S.Mesh.V.Num()+S.Footways.V.Num()+S.Skirts.V.Num())<168000){
         int32 WalkCount=0;
         Cells(S.Origin,S.Origin,Range*.85,[&](FIntPoint Key){
             const auto* Rows=StreetWalkCells.Find(Key);if(!Rows)return;
             for(const auto& W:*Rows){
-                if(WalkCount>=900||S.Mesh.V.Num()>=168000)break;
+                if(WalkCount>=900||(S.Mesh.V.Num()+S.Footways.V.Num()+S.Skirts.V.Num())>=168000)break;
                 const FVector2D Mid=(W.A+W.B)*.5;
                 if((Mid-S.Origin).SizeSquared()>FMath::Square(Range*.82))continue;
                 bool NearRoad=false;
@@ -883,7 +883,7 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
                     if(FMath::Abs(Z2-Z0)>W.Half*.40||FMath::Abs(Z3-Z1)>W.Half*.40||FMath::Abs(Z1-Z0)>FMath::Max(60.,Len/Segs*.35))continue;
                     const FVector P0(Q0,Z0+5.),P1(Q1,Z1+5.),P2(Q2,Z2+5.),P3(Q3,Z3+5.);
                     if(CorridorGraph.MappedWalkBlocked(P0,P1,P3,P2))continue;
-                    NRRoadRuntime::WalkFinish(S.Mesh,P0,P1,P3,P2,1,U0+T0*Len*.01,U0+T1*Len*.01,W.Half*2.,true,false);
+                    NRRoadRuntime::WalkFinish(S.Footways,P0,P1,P3,P2,1,U0+T0*Len*.01,U0+T1*Len*.01,W.Half*2.,true,false);
                     Panel(S.Mesh,P0-Up*22.,P1-Up*22.,P1,P0,Granite,false);
                     Panel(S.Mesh,P2-Up*22.,P3-Up*22.,P3,P2,Granite,true);
                 }
@@ -895,21 +895,29 @@ void ANRGameMode::TickStreetScenery(const FVector& Focus){
     // An independent component keeps adding a layer from re-cooking all
     // previous colliders and re-uploading the whole street to the GPU.
     TArray<FNRMeshData> Batches;
-    Batches.Reserve(13);
+    // The skirts are closures, not road blocks. Only clip them against
+    // resolved lanes, before the snapshot leaves the game thread.
+    NRPassage::Trim(S.Skirts,CorridorGraph.Driving);
+    Batches.Reserve(15);
     Batches.Add(MoveTemp(S.Mesh));Batches.Add(MoveTemp(S.Light));Batches.Add(MoveTemp(S.Divider));
     Batches.Add(MoveTemp(S.Stream));Batches.Add(MoveTemp(S.Yard));Batches.Add(MoveTemp(S.Finishes));
     Batches.Add(MoveTemp(S.WirePanels));Batches.Add(MoveTemp(S.SolidTrunks));Batches.Add(MoveTemp(S.DamBody));
     Batches.Add(MoveTemp(S.Promenade));Batches.Add(MoveTemp(S.Flow.Paint));Batches.Add(MoveTemp(S.PendingRail));Batches.Add(MoveTemp(S.Furniture));
+    Batches.Add(MoveTemp(S.Footways));Batches.Add(MoveTemp(S.Skirts));
     S.LayerCursor=0;S.Phase=70;
     S.Packing=Async(EAsyncExecution::ThreadPool,[Batches=MoveTemp(Batches)]()mutable{
         TArray<FProcMeshSection> Layers;Layers.SetNum(Batches.Num());
         NRSheet::FIndex WalkLayer;
-        NRSheet::Resolve(Batches[0],WalkLayer,1.8);
+        // A pole, a foot and the player camera must see the very same
+        // triangles as the walking surface. Keep ornamental grates,
+        // retaining walls and planting out of its contact section.
+        NRSheet::Resolve(Batches[13],WalkLayer,1.8);
+        NRSheet::Resolve(Batches[0],WalkLayer,.18);
         NRSheet::Resolve(Batches[9],WalkLayer,1.8);
         NRSheet::Resolve(Batches[4],.45);
         NRSheet::Resolve(Batches[10],.12);
         for(int32 Index=0;Index<Batches.Num();++Index){
-            FNRMeshData::Pack(MoveTemp(Batches[Index]),Layers[Index],(Index>=6&&Index<=8)||Index==12);
+            FNRMeshData::Pack(MoveTemp(Batches[Index]),Layers[Index],(Index>=6&&Index<=8)||Index==12||Index==13);
             if(Index==7)Layers[Index].bSectionVisible=false;
         }
         return Layers;
@@ -937,6 +945,7 @@ void ANRGameMode::PublishStreetLayers(const FVector& Focus,double Now){
         Component->SetCollisionProfileName(TEXT("BlockAll"));Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Component->SetCastShadow(Slot!=1&&Slot!=3&&Slot!=10&&Slot!=11);
         if(Layer.bEnableCollision)Component->ComponentTags.Add(TEXT("NRStreetSolid"));
+        if(Slot==13)Component->ComponentTags.Add(TEXT("NRStreetWalk"));
         UMaterialInterface* Material=nullptr;
         switch(Slot){
         case 1:Material=CitySignMaterial.Get();break;
@@ -969,7 +978,13 @@ void ANRGameMode::PublishStreetLayers(const FVector& Focus,double Now){
         S.bHasPendingRail=false;
     }
     S.Signature=S.PendingSignature;
+    // Sites may have been available a few frames before the concrete.
+    // Invalidate their anchors at the atomic swap, not at worker start.
+    ++S.Published;
+    FixtureDeckChanged=Now;
+    bRoadFixtureDirty=true;
+    RoadFixtureNextRebuildAt=FMath::Min(RoadFixtureNextRebuildAt,Now);
     ParkedFleet->Commit(S.AvailableBays,Focus,Now);
     Swap(S.DisplayBays,S.PaintCandidates);
-    S.Flow.Paint=FNRMeshData{};S.Promenade=FNRMeshData{};S.Mesh=FNRMeshData{};S.Light=FNRMeshData{};S.SolidTrunks=FNRMeshData{};S.Furniture=FNRMeshData{};S.Stream=FNRMeshData{};S.Divider=FNRMeshData{};S.Phase=0;S.PublishedAt=Now;S.Refresh=Now+.38;
+    S.Flow.Paint=FNRMeshData{};S.Promenade=FNRMeshData{};S.Mesh=FNRMeshData{};S.Footways=FNRMeshData{};S.Skirts=FNRMeshData{};S.Light=FNRMeshData{};S.SolidTrunks=FNRMeshData{};S.Furniture=FNRMeshData{};S.Stream=FNRMeshData{};S.Divider=FNRMeshData{};S.Phase=0;S.PublishedAt=Now;S.Refresh=Now+.38;
 }

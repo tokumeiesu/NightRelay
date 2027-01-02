@@ -109,6 +109,7 @@
                 高精細3D・地域パック管理
                 <span class="inline-dot hidden" id="menuRegionsDot"></span>
               </button>
+              <button class="cta-menu-item" id="menuStoryMods">ストーリーMOD管理 (.nrstory)</button>
               <button class="cta-menu-item" id="menuPlayCurrent">現行版でプレイ</button>
               <button class="cta-menu-item" id="menuShortcut">デスクトップ画面にショートカットを作成</button>
               <button class="cta-menu-item" id="menuCheckUpdates">アップデートチェック</button>
@@ -204,6 +205,35 @@
           <div class="footer-actions">
             <button class="ghost-btn" id="btnSaveOnly">設定のみ保存</button>
             <button class="gold-btn" id="btnStartPrefetch">事前ダウンロード開始</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Story MOD (.nrstory) Modal -->
+    <div class="modal-backdrop hidden" id="storyModalBackdrop">
+      <div class="modal" role="dialog" aria-modal="true" style="max-width:680px;">
+        <div class="modal-header">
+          <h2>ストーリーMOD管理 (.nrstory)</h2>
+          <button class="modal-close" id="btnStoryModalClose">&#10005;</button>
+        </div>
+        <div class="modal-body">
+          <div class="section-label">MOD未読込時はクエスト・お供キャラクターは存在しません（純オープンワールド）。標準作もMODとして着脱可能です。</div>
+          <div style="display:flex;gap:8px;margin-top:10px;">
+            <input type="text" class="search-input" id="storySearchInput" placeholder="公開ストーリーMODを検索（例: 境界残響, 東京）..." style="flex:1;" />
+            <button class="ghost-btn" id="btnSearchOnlineStories">オンライン検索</button>
+            <button class="ghost-btn" id="btnDisableStoryMod">MODなし</button>
+          </div>
+          <div class="section-label" style="margin-top:12px;">導入済みストーリーMOD</div>
+          <div id="storyModList" style="display:flex;flex-direction:column;gap:8px;margin-top:6px;"></div>
+          <div class="section-label" style="margin-top:12px;">検索結果（公式カタログ / GitHub topic:nightrelay-story-mod）</div>
+          <div id="onlineStoryResults" style="display:flex;flex-direction:column;gap:8px;margin-top:6px;"></div>
+        </div>
+        <div class="modal-footer">
+          <div class="footer-left">保存先: %LOCALAPPDATA%\NightRelay\Stories</div>
+          <div class="footer-actions">
+            <button class="ghost-btn" id="btnRefreshStories">再読込</button>
+            <button class="gold-btn" id="btnInstallStory">.nrstory を追加</button>
           </div>
         </div>
       </div>

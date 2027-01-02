@@ -98,21 +98,40 @@ def read(tile,blob,x,y,z,role):
                     tile.vector(obj,props,uid,'vegetation' if role=='vegetation' else None,'tile')
                 else:tile.vector(obj,props,uid,role,'tile')
 def acquire(tile,net,template,role):
-    import re
+    # The catalogue may publish a TileJSON endpoint rather than a raw
+    # template. Resolve relative paths via the normal allow-listed reader.
+    from urllib.parse import urljoin
+    floor,ceiling=14,16
+    if '{z}' not in template:
+        doc=net.json(template,limit=2<<20)
+        items=doc.get('tiles')
+        if not isinstance(items,list) or not items or not isinstance(items[0],str):return
+        template=urljoin(template,items[0])
+        ceiling=min(16,max(0,int(doc.get('maxzoom',16))))
+        floor=max(0,min(ceiling,max(14,int(doc.get('minzoom',0)))))
     if not all(k in template for k in ('{x}','{y}','{z}')):return
-    for z in (16,15,14):
-        n=1<<(z-14)
+    for z in range(ceiling,floor-1,-1):
+        n=1<<max(0,z-14);shift=max(0,14-z)
         jobs=[]
         for a in range(n):
             for b in range(n):
                 q=math.dist(tile.focus,((a+.5)*tile.size/n-tile.half,(b+.5)*tile.size/n-tile.half))
-                jobs.append((q,tile.x*n+a,tile.y*n+b))
-        start=tile.by_source.get(tile.source,0);fail=0
+                jobs.append((q,(tile.x>>shift)*n+a,(tile.y>>shift)*n+b))
+        start=tile.by_source.get(tile.source,0);fail=0;hits=0
         for _,x,y in sorted(jobs):
-            if tile.expired():return
+            if tile.expired():tile.incomplete=True;return
             url=template.replace('{x}',str(x)).replace('{y}',str(y)).replace('{z}',str(z))
-            try:read(tile,net(url,6<<20),x,y,z,role)
-            except Exception as e:
-                fail+=1
+            token=tile.checkpoint('mvt',url,role)
+            if tile.progress.get(token):
+                hits+=int(tile.progress[token]==2);continue
+            try:
+                before=tile.by_source.get(tile.source,0)
+                read(tile,net(url,6<<20),x,y,z,role)
+                if tile.expired():tile.incomplete=True;return
+                tile.progress[token]=2 if tile.by_source.get(tile.source,0)>before else 1
+            except FileNotFoundError:
+                tile.progress[token]=1
+            except Exception as exc:
+                tile.note(exc);fail+=1
                 if fail>=3:break
-        if tile.by_source.get(tile.source,0)>start:break
+        if hits or tile.by_source.get(tile.source,0)>start:break

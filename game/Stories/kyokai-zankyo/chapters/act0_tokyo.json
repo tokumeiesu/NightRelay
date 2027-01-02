@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "chapters": [
+    {
+      "id": "act0_loss",
+      "act": "Act 0",
+      "title": "東京・日常と喪失",
+      "summary": "都内の古いアパートを拠点に、4人パーティを失った事件の残響を追う。",
+      "nextChapter": "act1_split",
+      "objectives": [
+        { "id": "obj_apt", "text": "中野アパートで残された観測記録を確認する（[F3]）", "anchor": "nakano_apt" },
+        { "id": "obj_bureau", "text": "新宿・怪異対策局 分室へ向かう", "anchor": "shinjuku_bureau" }
+      ]
+    },
+    {
+      "id": "act1_split",
+      "act": "Act 1",
+      "title": "禁忌の術と独立",
+      "summary": "怪異と意思疎通する術を見出したことで、元相棒・久瀬と価値観が衝突。独立して捜索と起業の道へ踏み出す。",
+      "nextChapter": "",
+      "objectives": [
+        { "id": "obj_books", "text": "神保町の古書街で共鳴文献を調べる", "anchor": "jinbocho_books" },
+        { "id": "obj_shibuya", "text": "渋谷の特異点観測地点で久瀬と対峙する", "anchor": "shibuya_rift" }
+      ]
+    }
+  ],
+  "dialogues": [
+    {
+      "id": "d_act0_intro",
+      "speaker": "主人公のモノローグ（中野アパート）",
+      "text": "雨に濡れた机の上には、あの日から止まったままの観測端末。透と灯が怪異に飲まれる直前に残した言葉——『世界の真理に辿り着いた頃に、また会おう』。端末が、かすかに同じ周波数のノイズを鳴らしている。",
+      "choices": [
+        {
+          "label": "ノイズを録音し、新宿の対策局分室へ報告に行く",
+          "next": "d_act1_bureau",
+          "setFlags": ["heard_residual_noise"],
+          "setChapter": "act0_loss",
+          "setObjective": "obj_bureau",
+          "toast": "観測ノイズを記録しました → 新宿・対策局分室へ"
+        },
+        {
+          "label": "局を通さず、神保町の古書街で文献を当たる",
+          "next": "d_act1_commune",
+          "setFlags": ["heard_residual_noise", "bypassed_bureau_first"],
+          "setChapter": "act1_split",
+          "setObjective": "obj_books",
+          "toast": "独自調査を開始 → 神保町・古書街へ"
+        }
+      ]
+    },
+    {
+      "id": "d_act1_bureau",
+      "speaker": "対策局 上司",
+      "text": "『あの件はこれ以上追うな。都心パニックを抑えるのが俺たちの仕事だ。……分かっている、お前の気持ちも久瀬の痛みも。だが、報告書の一部は封鎖せざるを得ない。』",
+      "choices": [
+        {
+          "label": "黒塗りの報告書に違和感を残しつつ引き下がる",
+          "next": "d_act1_commune",
+          "setFlags": ["seen_black_report"],
+          "setChapter": "act1_split",
+          "setObjective": "obj_books",
+          "addBp": 5,
+          "toast": "伏線記録：黒塗りの報告書（+5 経営P）"
+        }
+      ]
+    },
+    {
+      "id": "d_act1_commune",
+      "speaker": "古書街の店主 / 観測端末",
+      "text": "古い写本の隙間に、怪異を『破壊する』のではなく『波形を合わせて意思疎通する』術式が残されていた。試しに端末から響かせると、路地の影から狐のような気配——『響狐』が静かに応えた。",
+      "choices": [
+        {
+          "label": "この術を、残留した元相棒・久瀬にも教える",
+          "next": "d_act1_kuze_split",
+          "setFlags": ["met_first_anomaly", "learned_commune"],
+          "setObjective": "obj_shibuya",
+          "toast": "共鳴術を習得！ → 渋谷で久瀬と合流"
+        }
+      ]
+    },
+    {
+      "id": "d_act1_kuze_split",
+      "speaker": "久瀬（元相棒・対策局）",
+      "text": "『ふざけるな……！ 俺の家族を殺した化け物を、操って使うだと？ お前とはもう一緒にはやれない。……だが、局の連中には俺から言わない。昔、4人で背負った貸しだ。勝手に自分の道を行け。』",
+      "choices": [
+        {
+          "label": "独立して会社を起こし、表の事業と裏の捜索を両立する",
+          "next": "",
+          "setFlags": ["split_with_kuze", "founded_agency"],
+          "completeQuest": "act1_split",
+          "addCash": 10000,
+          "addBp": 10,
+          "toast": "Act 1 導入完了！独立資金 ¥10,000 / 経営P +10（[F2] で経営・仕事）"
+        }
+      ]
+    }
+  ]
+}

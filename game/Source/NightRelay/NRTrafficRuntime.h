@@ -138,7 +138,7 @@ public:
             }
             FVector Dir=A.Path[A.Target]-P;Dir.Z=0;double Dist=Dir.Size(),Remaining=Dist;for(int32 I=A.Target+1;I<A.Path.Num();++I)Remaining+=FVector::Dist2D(A.Path[I-1],A.Path[I]);
             const FVector Heading=V->GetActorForwardVector();const double S=V->GetVelocity().Size()/100.,Aim=FVector::DotProduct(Heading,Dir.GetSafeNormal());
-            const FVector Forward=Dir.GetSafeNormal();FCollisionQueryParams Q(SCENE_QUERY_STAT(NRNPC),true,V);FHitResult Hit;const double Reach=FMath::Min(Remaining,FMath::Clamp(S*S/4.1+S*.8+5.,6.,48.)*100.);
+            const FVector Forward=Dir.GetSafeNormal();FCollisionQueryParams Q(SCENE_QUERY_STAT(NRNPC),true,V);Q.bReturnFaceIndex=true;FHitResult Hit;const double Reach=FMath::Min(Remaining,FMath::Clamp(S*S/4.1+S*.8+5.,6.,48.)*100.);
             if(FVector::DistSquared2D(P,A.ProgressPoint)>=2500.){A.ProgressPoint=P;A.LastProgress=Now;}
             // A red light, blockage, or the end of verified coverage is a
             // stopping condition. Only the visibility policy can retire it.
@@ -155,8 +155,8 @@ public:
                 for(int32 J=1;J<A.Target;++J)Along+=FVector::Dist2D(A.Path[J-1],A.Path[J]);
                 const auto To=A.Path[A.Target]-A.Path[A.Target-1];
                 Along+=FMath::Clamp((P-A.Path[A.Target-1])|To.GetSafeNormal2D(),0.,To.Size2D());
-                if(!Block&&!Local.Decks.Supports(Ground,Forward,A.Link.Floors.Required(Along)))Block=true;
-            }
+                }
+            if(!Block&&!Local.Decks.Supports(Ground,Forward,A.Link.Floors.Required(Along)))Block=true;
             double Prev=Block?0.:Ground.ImpactPoint.Z;FVector FromBody=P+Lift;
             double OpenCm=0.,Station=0.,Corner=FMath::Min(11.2,A.Link.Floors.Cruise(Along,A.Limit));
             int32 Destination=A.Target;
@@ -214,7 +214,7 @@ public:
             FVector Dir=(Route[1]-Route[0]).GetSafeNormal2D();Route[0]+=Dir*600;
             const FVector PP=Player->GetActorLocation();if(FVector::Dist2D(Route[0],PP)<1500||FVector::Dist2D(Route[0],PP)>8000)continue;
             FCollisionQueryParams Q(SCENE_QUERY_STAT(NRNPCSpawn),true);Q.AddIgnoredActor(Player);FHitResult Hit;double Prev=0;bool First=true;
-            for(int32 I=1;I<Route.Num()&&Valid;++I){const FVector A=Route[I-1],B=Route[I];const double Length=FVector::Dist2D(A,B);const int32 N=FMath::Max(1,FMath::CeilToInt(Length/200.));for(int32 K=0;K<=N;++K){FVector T=FMath::Lerp(A,B,double(K)/N);T.Z=PP.Z;if(!FNRLaneSupport::SpawnFloor(W,Hit,T,2000.,Q)||Hit.ImpactNormal.Z<.9||(!First&&FMath::Abs(Hit.ImpactPoint.Z-Prev)>70)){Valid=false;break;}Prev=Hit.ImpactPoint.Z;if(First)Route[0].Z=Prev+90;First=false;}}
+            for(int32 I=1;I<Route.Num()&&Valid;++I){const FVector A=Route[I-1],B=Route[I];const double Length=FVector::Dist2D(A,B);const int32 N=FMath::Max(1,FMath::CeilToInt(Length/200.));for(int32 K=0;K<=N;++K){FVector T=FMath::Lerp(A,B,double(K)/N);T.Z=PP.Z;if(!FNRLaneSupport::SpawnFloor(W,Hit,T,2000.,Q,&Local.Decks)||Hit.ImpactNormal.Z<.9||(!First&&FMath::Abs(Hit.ImpactPoint.Z-Prev)>70)){Valid=false;break;}Prev=Hit.ImpactPoint.Z;if(First)Route[0].Z=Prev+90;First=false;}}
             if(!Valid||!Sight.CanEnter(Route[0])||Agents.ContainsByPredicate([&](const auto& Existing){
                 return Existing.Car.IsValid()&&FVector::DistSquared2D(Existing.Car->GetActorLocation(),Route[0])<FMath::Square(940.);
             }))continue;

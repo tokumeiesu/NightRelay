@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "entities": [
+    {
+      "id": "kyouko",
+      "name": "響狐（キョウコ）",
+      "element": "雷",
+      "captureMode": "both",
+      "rideType": "ground",
+      "workRole": "調査解析 / 店舗集客",
+      "combatRole": "索敵・電撃追撃",
+      "regionLabel": "首都圏（東京・神奈川・千葉・埼玉）",
+      "summary": "人の声の残響を真似て路地に現れる狐型の怪異。共鳴すれば高速の陸上騎乗が可能。",
+      "habitats": [
+        { "label": "首都圏", "centerLat": 35.6896, "centerLon": 139.6917, "radiusKm": 42.0, "timeOfDay": "any" }
+      ]
+    },
+    {
+      "id": "kagegarasu",
+      "name": "影烏（カゲガラス）",
+      "element": "風",
+      "captureMode": "weaken",
+      "rideType": "fly",
+      "workRole": "物流・偵察",
+      "combatRole": "空中撹乱・気流生成",
+      "regionLabel": "都心高層ビル群（渋谷・新宿・丸の内）",
+      "summary": "高層ビルの影に棲む群れ怪異。召喚中のグライダー滑空時に上昇気流ブーストを与える。",
+      "habitats": [
+        { "label": "東京23区中心", "centerLat": 35.6762, "centerLon": 139.7100, "radiusKm": 22.0, "timeOfDay": "any" }
+      ]
+    },
+    {
+      "id": "touroumori",
+      "name": "灯籠守（トウロウモリ）",
+      "element": "光",
+      "captureMode": "commune",
+      "rideType": "water",
+      "workRole": "カフェ接客 / 夜間防衛",
+      "combatRole": "バリア・微回復",
+      "regionLabel": "浅草・隅田川・京都・大阪",
+      "summary": "古い水辺や神社近くに現れる穏やかな怪異。同意不要の捕獲でも低HPなら安定して収容可。",
+      "habitats": [
+        { "label": "東京東部水辺", "centerLat": 35.7148, "centerLon": 139.7967, "radiusKm": 18.0, "timeOfDay": "any" },
+        { "label": "関西圏", "centerLat": 34.8500, "centerLon": 135.6000, "radiusKm": 48.0, "timeOfDay": "any" }
+      ]
+    },
+    {
+      "id": "tetsumyaku",
+      "name": "鉄脈（テツミャク）",
+      "element": "重力",
+      "captureMode": "weaken",
+      "rideType": "climb",
+      "workRole": "改装工事 / 不動産管理",
+      "combatRole": "重装甲・ガード崩し",
+      "regionLabel": "本州主要都市鉄道圏",
+      "summary": "地下構造や鉄道網に惹かれる鉱物系の怪異。屋内拠点の改装効率を大きく底上げする。",
+      "habitats": [
+        { "label": "関東圏", "latMin": 35.25, "latMax": 36.10, "lonMin": 139.15, "lonMax": 140.25, "timeOfDay": "any" },
+        { "label": "東海・関西", "latMin": 34.40, "latMax": 35.40, "lonMin": 135.10, "lonMax": 137.20, "timeOfDay": "any" }
+      ]
+    },
+    {
+      "id": "kirirou",
+      "name": "霧狼（キリロウ）",
+      "element": "氷",
+      "captureMode": "weaken",
+      "rideType": "ground",
+      "workRole": "冷却保存 / 夜間警備",
+      "combatRole": "凍結減速・強襲",
+      "regionLabel": "北海道・北欧（地域限定）",
+      "summary": "寒冷地の霧深い夜にのみ姿を見せる希少怪異。東京など温暖地域では出現しない。",
+      "habitats": [
+        { "label": "北海道", "latMin": 41.40, "latMax": 45.60, "lonMin": 139.40, "lonMax": 145.90, "timeOfDay": "night" },
+        { "label": "北欧", "latMin": 58.00, "latMax": 71.00, "lonMin": 5.00, "lonMax": 31.00, "timeOfDay": "any" }
+      ]
+    }
+  ]
+}

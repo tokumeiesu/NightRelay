@@ -1,7 +1,7 @@
 // Overlay the georeferenced network before route guidance. Pages and the
 // radar share the globe's double-precision basis even across the date line.
 {
-    auto& FeatureCache=Stream.Geography;FeatureCache.Visible=false;
+    auto& FeatureCache=Stream.Geography;FeatureCache.Visible=FeatureCache.LandVisible;
     const int32 WantedGeo=NRAtlas::GeographyLevel(AtlasZ(Zoom));
     const int32 DesiredGeo=NRAtlas::GeographyLevel(AtlasZ(DesiredZoom));
     const double GeoScale=FMath::Max(.01,double(atlas.s));
@@ -66,6 +66,7 @@
             if(K>=3&&K<=5&&(!bGlobeTransit||Zoom<3.5||(K==4&&Zoom<6.5)))continue;
             if(K>=6&&K<=8&&(!bGlobeRoads||(K==6&&Zoom<3.8)||(K==7&&Zoom<5.5)))continue;
             if(K==9&&Zoom<6.5)continue;
+            if(K==11&&(!bGlobeRoads||Zoom<9.8))continue;
             const auto A=Frame.Project(Feature.A),B=Frame.Project(Feature.B);
             if(A.Z<=0.||B.Z<=0.)continue;
             FVector2D P(CX+R*A.X,CY-R*A.Y),Q(CX+R*B.X,CY-R*B.Y);
@@ -79,18 +80,18 @@
         const int32 K=Piece.Kind;
         const auto& A=Piece.A;const auto& B=Piece.B;
         const bool Rail=K>=3&&K<=5,Hidden=K==5||K==8;
-        const float LineSize=K==0?1.88f:K==1?1.34f:K==2?.92f:Rail?(K==4?1.55f:1.82f):K==6?1.68f:K==7?1.01f:K==8?2.16f:K==9?1.16f:3.05f;
+        const float LineSize=K==0?1.88f:K==1?1.34f:K==2?.92f:Rail?(K==4?1.55f:1.82f):K==6?1.68f:K==7?1.01f:K==8?2.16f:K==9?1.16f:K==11?.89f:3.05f;
         const float StrokeSize=LineSize*float(GeoScale);
         FLinearColor C=K==0?FLinearColor(.98f,.81f,.58f,.95f):K==1?FLinearColor(.95f,.82f,.72f,.85f):
             K==2?FLinearColor(.77f,.80f,.87f,.70f):Rail?(K==3?FLinearColor(.93f,.36f,.24f,.96f):FLinearColor(.33f,.92f,.87f,.96f)):
             K==6?FLinearColor(.99f,.76f,.35f,.8f):K==7?FLinearColor(.9f,.89f,.79f,.67f):
-            K==8?FLinearColor(.83f,.67f,1.f,.95f):K==9?FLinearColor(.11f,.58f,.85f,.8f):FLinearColor(.96f,.9f,.79f,1.f);
+            K==8?FLinearColor(.83f,.67f,1.f,.95f):K==9?FLinearColor(.11f,.58f,.85f,.8f):K==11?FLinearColor(.93f,.94f,.97f,.60f):FLinearColor(.96f,.9f,.79f,1.f);
         if(Rail&&Piece.RGB>=0){
             const int32 RGB=Piece.RGB;
             C=FLinearColor::FromSRGBColor(FColor(uint8(RGB>>16),uint8(RGB>>8),uint8(RGB),255));
             if(.2126f*C.R+.7152f*C.G+.0722f*C.B<.12f)C=C*.79f+FLinearColor::White*.21f;
         }
-        if(LocalInk&&(K==6||K==7))C.A*=.31f;
+        if(LocalInk&&(K==6||K==7||K==11))C.A*=.31f;
         if(Rail||Hidden||K==0||K==10)DrawLine(A.X,A.Y,B.X,B.Y,FLinearColor(.012f,.028f,.047f,.78f),StrokeSize+float(GeoScale)*1.86f);
         if(Hidden||K==1||K==2){
             const FVector2D Delta=B-A;

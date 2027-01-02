@@ -1,4 +1,5 @@
 #include "NRCharacter.h"
+#include "NRCompanion.h"
 #include "NRBreakage.h"
 #include "NRWeather.h"
 #include "Misc/FileHelper.h"
@@ -14,6 +15,7 @@
 #include "CollisionQueryParams.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/OverlapResult.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InputComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -38,6 +40,7 @@
 #include "NRActionTracks.h"
 #include "NRWeaponKit.inl"
 #include "NRCombatMotion.inl"
+#include "NRHitMotion.inl"
 #include "NRHumanRig.inl"
 #include "NRLineTravel.inl"
 #include "NRFirearms.inl"
@@ -60,6 +63,15 @@ ANRCharacter::ANRCharacter(){
     Camera=CreateDefaultSubobject<UCameraComponent>(TEXT("Camera")); Camera->SetupAttachment(Boom,USpringArmComponent::SocketName);
     Torch=CreateDefaultSubobject<USpotLightComponent>(TEXT("EquipmentTorch"));
     Torch->SetupAttachment(Camera);Torch->SetIntensity(3500.f);Torch->SetAttenuationRadius(1800.f);Torch->SetVisibility(false);
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> GliderCube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    GliderWing=CreateDefaultSubobject<UStaticMeshComponent>(TEXT("GliderWing"));
+    GliderWing->SetupAttachment(RootComponent);
+    if(GliderCube.Object)GliderWing->SetStaticMesh(GliderCube.Object);
+    GliderWing->SetRelativeLocation(FVector(0.f,0.f,108.f));
+    GliderWing->SetRelativeScale3D(FVector(0.95f,2.95f,0.06f));
+    GliderWing->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    GliderWing->SetCastShadow(false);
+    GliderWing->SetVisibility(false);
     GetCapsuleComponent()->InitCapsuleSize(34.f,84.f);
     GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
     auto Surface=[this](const TCHAR* PartName){
@@ -244,6 +256,22 @@ void ANRCharacter::SetRidePose(float Seated,bool Driver,const FVector& Velocity,
 }
 void ANRCharacter::Tick(float D){
     Super::Tick(D);
+    if(RideLens.Ready&&bTransitManaged&&!DrivingSeat)
+        if(const auto* Carriage=GetAttachParentActor())RideLens.Travel(Carriage->GetActorTransform(),D);
+    if(RideLens.Ready&&bTransitManaged&&!DrivingSeat&&IsPlayerControlled()&&Controller){
+        // Follow the relative turn of the passenger (and the moving car).
+        // Retain any free look the player added between updates.
+        const double Heading=GetActorRotation().Yaw;
+        auto Aim=GetControlRotation();
+        if(RideLens.Aligned)Aim.Yaw+=FRotator::NormalizeAxis(Heading-RideLens.PrevYaw);
+        if(RideLens.Moving&&RideLens.Clock<.42){
+            Aim.Yaw=FMath::FixedTurn(Aim.Yaw,Heading,double(D)*290.);
+            Aim.Pitch=FMath::FInterpTo(FRotator::NormalizeAxis(Aim.Pitch),0.,D,6.);
+        }
+        Aim.Roll=0.;
+        if(!MenuActive())Controller->SetControlRotation(Aim);
+        RideLens.PrevYaw=Heading;RideLens.Aligned=true;
+    }
     if(ContactWeight>0.f&&(ContactTTL-=D)<=0.f){
         ContactWeight=FMath::Max(0.f,ContactWeight-D*5.6f);
         FingerGrip=FMath::Min(FingerGrip,ContactWeight);
@@ -271,9 +299,28 @@ void ANRCharacter::Tick(float D){
     if(bNPCPreview)return;
     Wanted.Tick(D);
     if(bHoldingLine)Stamina=FMath::Max(0.f,Stamina-D*(bReeling?15.f:5.f));
+    else if(bGliding)Stamina=FMath::Max(0.f,Stamina-4.5f*D);
     else if(bSprinting&&GetVelocity().SizeSquared2D()>100.f) Stamina=FMath::Max(0.f,Stamina-(bSwimming?12.f:18.f)*D);
     else if(!Action.Slash.Active()&&Action.Slash.Guard<.2)Stamina=FMath::Min(100.f,Stamina+12.f*D);
-    if(Stamina<=0.f)bSprinting=false;
+    if(Stamina<=0.f){bSprinting=false;if(bGliding)StopGlider();}
+    GliderBoostCd=FMath::Max(0.f,GliderBoostCd-D);
+    if(bGliding){
+        if(GetCharacterMovement()->IsMovingOnGround()||bSwimming||bHoldingLine||bTransitManaged){
+            StopGlider();
+        }else{
+            auto* Move=GetCharacterMovement();
+            Move->AirControl=0.95f;
+            FVector Vel=Move->Velocity;
+            const FRotator AimYaw(0.f,GetControlRotation().Yaw,0.f);
+            const FVector Fwd=AimYaw.Vector();
+            const FVector Horz=Fwd*880.f;
+            Vel.X=FMath::FInterpTo(Vel.X,Horz.X,D,4.5f);
+            Vel.Y=FMath::FInterpTo(Vel.Y,Horz.Y,D,4.5f);
+            Vel.Z=FMath::Max(Vel.Z,-145.f);
+            Move->Velocity=Vel;
+            SetActorRotation(FMath::RInterpTo(GetActorRotation(),AimYaw,D,6.0f));
+        }
+    }
     GetCharacterMovement()->MaxWalkSpeed=Action.Slash.Active()?0.f:InCover()?136.f:Action.Optic>.15?92.f:bAiming?218.f:bSprinting?700.f:450.f;
     const bool Eye=InFirstPerson();
     const double Speed=GetVelocity().Size2D();
@@ -284,7 +331,7 @@ void ANRCharacter::Tick(float D){
     const float Travel=float(FMath::Clamp((Speed-690.)/1600.,0.,1.));
     const auto* ActiveMode=GetWorld()->GetAuthGameMode<ANRGameMode>();
     const bool Indoors=ActiveMode&&(ActiveMode->InsideBuilding()||ActiveMode->InShop()||ActiveMode->AtHome());
-    Boom->TargetArmLength=FMath::FInterpTo(Boom->TargetArmLength,bTransitManaged&&!DrivingSeat?float(240.-SeatBlend*164.):Indoors?(bAiming?88.f:135.f):bSwimming?310.f:bHoldingLine?462.f:bAiming&&!IsMelee()?151.f:380.f,D,10.f);
+    Boom->TargetArmLength=FMath::FInterpTo(Boom->TargetArmLength,bTransitManaged&&!DrivingSeat?float(240.-SeatBlend*164.):Indoors?(bAiming?88.f:135.f):bSwimming?310.f:bGliding?435.f:bHoldingLine?462.f:bAiming&&!IsMelee()?151.f:380.f,D,10.f);
     Boom->SocketOffset=FMath::VInterpTo(Boom->SocketOffset,bTransitManaged&&!DrivingSeat?FVector(0,18.*Shoulder,55.-42.*SeatBlend):Indoors?FVector(0,30*Shoulder,53-GroundDip):bSwimming?FVector(0,22,75+WaterOffset):bAiming?FVector(0,55*Shoulder,60):FVector(0,41*Shoulder,65-GroundDip),D,9.f);
     const float DesiredFov=bAiming&&Armed()&&!IsMelee()?(Eye?61.f:64.f):(Eye?88.f:86.f)+Travel*10.f+(bSprinting?3.f:0.f);
     Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,DesiredFov,D,11.f));
@@ -292,6 +339,34 @@ void ANRCharacter::Tick(float D){
         Torch->SetWorldLocation(GetActorLocation()+GetActorQuat().RotateVector(HeadViewOffset())+GetControlRotation().Vector()*17.);
         Torch->SetWorldRotation(GetControlRotation());
     }
+}
+
+void ANRCharacter::ToggleGlider(){
+    if(bGliding){
+        // If a flying companion is summoned, Space triggers an updraft boost before folding!
+        if(NRCompanion::Enabled()&&NRCompanion::Get().bSummoned&&GliderBoostCd<=0.f){
+            if(const auto* Pal=NRCompanion::SummonedCompanion();Pal&&Pal->RideType==TEXT("fly")){
+                GetCharacterMovement()->Velocity.Z=410.f;
+                GliderBoostCd=5.0f;
+                NREconomy::Get().Toast(FString::Printf(TEXT("%s の上昇気流ブースト！"),*Pal->Name),FPlatformTime::Seconds(),2.0);
+                return;
+            }
+        }
+        StopGlider();
+        return;
+    }
+    if(GetCharacterMovement()->IsMovingOnGround()||bSwimming||bHoldingLine||bTransitManaged||Stamina<=5.f)return;
+    bGliding=true;
+    if(GliderWing)GliderWing->SetVisibility(true);
+    GetCharacterMovement()->GravityScale=0.28f;
+    GetCharacterMovement()->AirControl=0.95f;
+}
+void ANRCharacter::StopGlider(){
+    if(!bGliding)return;
+    bGliding=false;
+    if(GliderWing)GliderWing->SetVisibility(false);
+    GetCharacterMovement()->GravityScale=1.0f;
+    GetCharacterMovement()->AirControl=0.42f;
 }
 
 void ANRCharacter::MapZoomIn(){if(MenuActive()){if(auto* H=MapHud(Controller))H->ZoomMap(1.);}else if(Armed())ZoomWeapon(1);}

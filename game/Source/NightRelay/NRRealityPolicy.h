@@ -4,6 +4,31 @@ namespace NRReality {
 enum class Source { Terrain, Plateau, Luxembourg, Switzerland, Netherlands, Helsinki, Clermont, Aurillac, Issoire };
 // These rectangles are selection hints, NOT surveyed coverage polygons.
 // Luxembourg is deliberately restricted to an interior area for the first trial.
+// Keep in sync with jp-photo-region.mjs. This is a source hint, not a border.
+inline bool JapanRegion(double Lat,double Lon){
+ constexpr double Regions[][4]={
+  {41.1,45.7,139.08,146.1},
+  {38.05,41.68,138.05,142.3},
+  {36.2,38.6,136.35,141.6},
+  {35.21,36.66,132.05,141.32},
+  {34,35.3,130.7,140.99},
+  {33.28,34.14,129.44,136.46},
+  {30,33.86,128.37,132.45},
+  {33.95,34.8,128.94,129.53},
+  {27,30.18,128.24,130.38},
+  {26,27.18,126.45,129.02},
+  {25.7,26.05,127.2,128.4},
+  {23.91,25.12,122.83,125.75},
+  {25.72,26.18,131.05,131.49},
+  {30,34.9,139,140.12},
+  {24.1,28.08,140.7,142.42},
+  {20.3,20.53,136,136.2},
+  {24.18,24.4,153.85,154.15}
+ };
+ for(const auto& Box:Regions)
+  if(Lat>=Box[0]&&Lat<=Box[1]&&Lon>=Box[2]&&Lon<=Box[3])return true;
+ return false;
+}
 inline Source Select(double lat,double lon) {
  if(!std::isfinite(lat)||!std::isfinite(lon)) return Source::Terrain;
  if(lat>=49.57&&lat<=49.65&&lon>=6.07&&lon<=6.20) return Source::Luxembourg;
@@ -15,7 +40,7 @@ inline Source Select(double lat,double lon) {
  constexpr double Rad=0.017453292519943295;
  if(lat*Rad>=0.78371&&lat*Rad<=0.78439&&lon*Rad>=0.04216&&lon*Rad<=0.04287) return Source::Aurillac;
  if(lat*Rad>=0.79458&&lat*Rad<=0.79529&&lon*Rad>=0.05636&&lon*Rad<=0.05708) return Source::Issoire;
- if(lat>=24&&lat<=46&&lon>=123&&lon<=146) return Source::Plateau;
+ if(JapanRegion(lat,lon)) return Source::Plateau;
  return Source::Terrain;
 }
 inline constexpr const char* AurillacURL="https://3d.craig.fr/datasets/Aurillac/3dtiles/tileset.json";

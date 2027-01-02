@@ -69,14 +69,16 @@ void WindowsNear(ANRCharacter* C,FHouse& H,NROpenings::FRegistry& Registry,UProc
     for(const auto& Slot:Candidates){
         if(Added.Num()>=3||Entrance.Windows.Num()>=20)break;
         if(H.Reserved(Slot.Side,Slot.Axis-Slot.Width*.5,Slot.Axis+Slot.Width*.5,Slot.Base.Z,Slot.Base.Z+Slot.Height,true))continue;
+        auto Cut=NROpenings::FBay::At(Slot.Base,Slot.Out,Slot.Width+4.,Slot.Height);
+        Cut.Threshold=0.;Cut.Window=true;
+        if(Registry.Reservations.Occupied(Cut)||
+            Cuts.ContainsByPredicate([&](const auto& B){return NROpenings::FReservations::Overlap(B,Cut);}))continue;
         auto* A=Root(C->GetWorld(),Slot.Base,Slot.Out.Rotation());if(!A)continue;
         A->Tags.AddUnique(TEXT("NRThrough"));A->Tags.AddUnique(TEXT("NRWindow"));
         NRCoach::FBody Casing;
         auto& W=FitWindow(Entrance,A,Casing,{6.,0.,0.},Slot.Width,Slot.Height,Slot.Hand,Design.Accent%3==2,Slot.Width>=126.);
         W.Streamed=true;W.Side=Slot.Side;W.Bay=Slot.Bay;W.Floor=Slot.Floor;W.LastNear=Now;
         Finish::Publish(Casing,A);
-        auto Cut=NROpenings::FBay::At(Slot.Base,Slot.Out,Slot.Width+4.,Slot.Height);
-        Cut.Threshold=0.;Cut.Window=true;
         H.ShopSpaces.Add({A,Slot.Side,Slot.Axis-Slot.Width*.5,Slot.Axis+Slot.Width*.5,Cut});
         Added.Emplace(A,Cut);Cuts.Add(Cut);
     }

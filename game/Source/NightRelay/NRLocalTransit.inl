@@ -12,7 +12,7 @@ TMap<FString,FNRStopLink> LocalLinks;
 TMap<FString,FRun> Runs;
 TMap<FString,FVector> Landings;
 #include "NRTransitTrack.inl"
-static void LineBus(AActor* Owner,double Length,double Width,double Height);
+static void LineBus(AActor* Owner,const FString& Mode);
 static USceneComponent* DoorPanel(AActor* Owner,double Side,double Leaf,bool Bus);
 static bool BuildCoach(AActor* Owner,const FString& Mode);
 void TickLinks(UWorld* W,APawn* Player,double Span,int32 X,int32 Y,double RegionHalf,TSet<FString>& Keep,TFunctionRef<bool(const FVector&,const FVector&,int32,FVector&)> BusLane){
@@ -162,7 +162,7 @@ void TickLinks(UWorld* W,APawn* Player,double Span,int32 X,int32 Y,double Region
         FVector TrackDir;
         bool Bound=false;
         if(Link.Profile){
-            Hit=Center+FVector(0,0,1.2);TrackDir=DirectionOn(*Link.Profile,Next.Position);
+            LocalCoachPose(*Link.Profile,Next.Position,Hit,TrackDir);
             Bound=true;
         }else if(!Bus)Bound=RailPosition(Center,Tangent,Actor?Ref:DBL_MAX,Tram,-1,Hit,&TrackDir);
         if(!Bound){

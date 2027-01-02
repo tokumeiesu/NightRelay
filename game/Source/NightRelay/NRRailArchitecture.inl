@@ -11,7 +11,7 @@
                 A.Layer==0?B.Layer:A.Layer});
         }
     }
-    static constexpr double TrainClear=178.;
+    static constexpr double TrainClear=NRTransportRail::FPlatform::TrainClear;
     #include "NRRailStationFit.inl"
     // Reserve the platform side of a station bore; the opposite wall and the
     // tunnel crown stay in place up to the adjoining platform canopy.
@@ -22,7 +22,7 @@
             const auto& H=Net.Platforms[J];
             if(!H.Underground)continue;
             const auto Row=H.Section(H.Along(P));
-            const auto Rail=Row.Center-Row.Out*(H.Width*.5+TrainClear)-FVector::UpVector*H.StepHeight;
+            const auto Rail=H.RailAt(H.Along(P));
             if(FVector::DistSquared2D(Rail,P)>FMath::Square(149.)||FMath::Abs(P.Z-Rail.Z)>117.)continue;
             return (Row.Out|N)>0.?1:-1;
         }
@@ -229,7 +229,7 @@
         TArray<const FStop*> Stops;
         for(const auto& Pair:Graph.TramTiles)for(const auto& Stop:Pair.Value.Stops)Stops.Add(&Stop);
         Stops.Sort([](const FStop& A,const FStop& B){return A.Entry==B.Entry?A.Id<B.Id:!A.Entry;});
-        TMap<FString,int32> ByStation;
+        TMultiMap<FString,int32> ByStation;
         TMap<int32,const FStop*> Roots;
         TSet<int32> Served;
         TSet<FString> Admitted;
@@ -239,11 +239,24 @@
             Admitted.Add(S.Id);
             const auto From=S.HasAnchor?S.Anchor:S.Point;
             int32 Target=INDEX_NONE;
-            if(!S.Parent.IsEmpty())if(const auto* Matched=ByStation.Find(S.Parent))Target=*Matched;
+            // A common parent can include an elevated line, two metro levels
+            // and entrances with no grade. Only an entrance can reuse a parent.
+            if(S.Entry&&!S.Parent.IsEmpty()){
+                double Best=DBL_MAX;
+                for(auto It=ByStation.CreateConstKeyIterator(S.Parent);It;++It){
+                    const auto& Candidate=Net.Platforms[It.Value()];
+                    if(Candidate.Tram!=S.Tram||(S.Grade<0&&S.Grade!=Candidate.Grade))continue;
+                    const FVector Request(From,0.);
+                    const double Distance=FVector::Dist2D(Candidate.At(Candidate.Along(Request)),Request);
+                    if(Distance<Best&&Distance<16200.){Best=Distance;Target=It.Value();}
+                }
+            }
             if(Target==INDEX_NONE){
                 FPin Pin;
                 const double Radius=S.Entry?16200.:S.HasAnchor?2900.:9300.;
-                if(!Net.Nearest(From,Radius,Pin,FVector2D::ZeroVector,S.Tram?1:0,S.Metro?1:-1,DBL_MAX,S.Grade<0?S.Grade:-100))continue;
+                if(!Net.Nearest(From,Radius,Pin,FVector2D::ZeroVector,S.Tram?1:0,S.Metro?1:-1,DBL_MAX,S.Grade<0?S.Grade:-100,
+                    S.Grade<0||S.Entry?1:-1,S.Grade<0))continue;
+                const int32 TrackLevel=Net.Spans[Pin.Index].Grade;
                 if(!Pin.Tunnel){
                     if(S.Entry||Pin.Distance>7400.)continue;
                     FPlatform H;H.Track=Pin.P;H.Facing=Pin.Heading.GetSafeNormal2D();
@@ -259,12 +272,12 @@
                 for(int32 K=0;K<Net.Platforms.Num();++K){
                     const auto& H=Net.Platforms[K];
                     const auto D=Pin.P-H.Track;
-                    if(!H.Underground||FMath::Abs(D.Z)>230.||FMath::Abs(D|H.Side)>615.||
+                    if(!H.Underground||H.Grade!=TrackLevel||H.Tram!=S.Tram||FMath::Abs(D.Z)>155.||FMath::Abs(D|H.Side)>176.||
                         FMath::Abs(D|H.Facing)>H.Half+1375.||FMath::Abs(Pin.Heading|H.Facing)<.83)continue;
                     Target=K;break;
                 }
                 if(Target==INDEX_NONE){
-                    FPlatform H;H.Name=S.Name;H.Key=S.Id;H.Track=Pin.P;H.Underground=true;H.Tram=S.Tram;
+                    FPlatform H;H.Name=S.Name;H.Key=S.Id;H.Track=Pin.P;H.Underground=true;H.Tram=S.Tram;H.Grade=TrackLevel;
                     H.Facing=Pin.Heading.GetSafeNormal2D();
                     H.Side=FVector::CrossProduct(FVector::UpVector,H.Facing);
                     if(((FVector(S.Point,0.)-Pin.P)|H.Side)<0.){H.Side=-H.Side;H.Facing=-H.Facing;}
@@ -286,7 +299,7 @@
                     for(int32 X=Lo.X;X<=Hi.X;++X)for(int32 Y=Lo.Y;Y<=Hi.Y;++Y)
                         PlatformBins.FindOrAdd(FIntPoint(X,Y)).Add(Target);
                 }
-                if(!S.Parent.IsEmpty())ByStation.Add(S.Parent,Target);
+                if(!S.Parent.IsEmpty())ByStation.AddUnique(S.Parent,Target);
             }
             if(S.Entry){
                 if(Steps(S,Target,Batch)){Served.Add(Target);Net.Managed.Add(S.Id);}

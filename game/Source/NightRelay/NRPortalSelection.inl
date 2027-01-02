@@ -36,39 +36,15 @@ FString ANRGameMode::OpeningAction(ANRCharacter* C,bool Activate)const{
     }
     if(Retail)for(auto& Pair:Retail->Shops)Visit(Pair.Value);
     if(Life)Visit(Life->Room);
-    // The regular exit is a walk through the moving leaves. Offer a physical
-    // threshold assist from inside if a streamed shell still catches the capsule.
-    if(BuildingVisitState)if(auto Hall=BuildingVisitState->Current.Pin()){
-        auto& Exit=Hall->Entrance;
-        const FVector Local=Exit.Local(At);
-        if(Hall->Inside&&Hall->Floor==0&&!Hall->Lift.Occupied&&Exit.Actor.IsValid()&&
-           Local.X> -158.&&Local.X<8.&&FMath::Abs(Local.Y)<Exit.Door*.5+24.&&
-           FMath::Abs(Local.Z-C->GetSimpleCollisionHalfHeight())<62.&&
-           (C->GetActorForwardVector()|Exit.Out)>.14){
-            if(Exit.Slide<.93){
-                if(Activate){Exit.PullShut=Exit.ManualClose=false;PushDoor(Exit,Local,Time,false);}
-                return TEXT("E　玄関を開けて外へ");
+    // A single press starts the real leaf and queues the crossing until
+    // clear. A person walking away from the door cancels the request.
+    if(!InShop()&&!AtHome()&&BuildingVisitState)if(auto Hall=BuildingVisitState->Current.Pin()){
+        if(auto* Exit=Hall->DoorFromRoom(C)){
+            const auto P=Exit->Local(At);
+            if((C->GetActorForwardVector()|Exit->Out)>.10||(!Window&&P.X>-85.)){
+                if(Activate)Hall->AskOut(C,*Exit,Time);
+                return Hall->RequestedUntil>Time?TEXT("出口を開いています"):TEXT("E　扉を開けて外へ出る");
             }
-            if(Activate){
-                FCollisionQueryParams Q(SCENE_QUERY_STAT(NRThresholdExit),false,C);
-                const double Half=C->GetSimpleCollisionHalfHeight(),Radius=C->GetSimpleCollisionRadius();
-                const auto Shape=FCollisionShape::MakeCapsule(Radius,Half);
-                for(double Run:{95.,140.,195.,260.,335.}){
-                    const auto Probe=Exit.Start+Exit.Out*Run;FHitResult Hit;
-                    if(!GetWorld()->LineTraceSingleByChannel(Hit,Probe+FVector(0,0,67.),Probe-FVector(0,0,194.),ECC_Pawn,Q)||
-                       Hit.bStartPenetrating||Hit.ImpactNormal.Z<.72||Cast<APawn>(Hit.GetActor()))continue;
-                    const auto Seat=Hit.ImpactPoint+FVector(0,0,Half+5.);
-                    if(GetWorld()->OverlapBlockingTestByChannel(Seat,FQuat::Identity,ECC_Pawn,Shape,Q))continue;
-                    // Do not cross a second wall, traffic, or a solid roadside object.
-                    if(GetWorld()->SweepSingleByChannel(Hit,Seat,Exit.Start+Exit.Out*(Radius+28.)+FVector(0,0,Half+12.),
-                        FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(Radius*.9,Half*.69),Q))continue;
-                    C->SetBase(static_cast<UPrimitiveComponent*>(nullptr));C->ReleaseHandle();C->GetCharacterMovement()->StopMovementImmediately();
-                    C->SetActorLocation(Seat,false,nullptr,ETeleportType::TeleportPhysics);
-                    C->GetCharacterMovement()->bForceNextFloorCheck=true;
-                    Exit.HoldUntil=Time+1.3;Hall->Inside=false;BuildingVisitState->Current.Reset();break;
-                }
-            }
-            return TEXT("E　玄関から外へ出る");
         }
     }
     if(Window){

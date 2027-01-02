@@ -12,7 +12,7 @@
         for(int32 Id=0;Id<Net.Platforms.Num();++Id){
             const auto& H=Net.Platforms[Id];
             FPin Hit;
-            if(H.Key.IsEmpty()||H.Name.IsEmpty()||!Net.Nearest(FVector2D(H.Track),185.,Hit,FVector2D(H.Facing),H.Tram?1:0,-1,H.Track.Z))continue;
+            if(H.Key.IsEmpty()||H.Name.IsEmpty()||!Net.Nearest(FVector2D(H.Track),185.,Hit,FVector2D(H.Facing),H.Tram?1:0,-1,H.Track.Z,H.Grade,H.Underground?1:0,H.Underground))continue;
             if(H.Underground&&!ServedPlatforms.Contains(Id))continue;
             const auto Pair=SpanNodes[Hit.Index];const auto P=FVector2D(H.Track);
             const int32 J=(Nodes[Pair.X].P-P).SizeSquared()<(Nodes[Pair.Y].P-P).SizeSquared()?Pair.X:Pair.Y;

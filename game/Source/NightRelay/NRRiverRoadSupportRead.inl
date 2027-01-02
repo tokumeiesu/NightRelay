@@ -39,6 +39,6 @@
             if(Facing<=.50||RiverRoadSupports.Num()>1020)continue;
             const double HalfWidth=FMath::Min(J.SpanEnd.HalfWidth,Best.HalfWidth);
             const auto Add=[&](const FVector2D& End,double Cap){RiverRoadSupports.Add({J.Joint,J.Joint+(End-J.Joint).GetSafeNormal()*FMath::Min(Cap,FVector2D::Distance(J.Joint,End)),HalfWidth});};
-            Add(J.SpanEnd.End,1400.);Add(Best.End,1250.);
+            Add(J.SpanEnd.End,118.);Add(Best.End,1250.);
         }
     }

@@ -205,7 +205,7 @@ struct ANRHUD::FAtlasStream{
             if(!Line.StartsWith(TEXT("T "))||Line.Len()>44)continue;
             FString Key,Stamp;
             if(!Line.Mid(2).Split(TEXT(" "),&Key,&Stamp)||Stamp!=FString::FromInt(int32(PacketId)))continue;
-            if(Key.StartsWith(TEXT("g-"))){Geography.Ready(Key.Mid(2));continue;}
+            if(Key.StartsWith(TEXT("g-"))||Key.StartsWith(TEXT("u-"))){Geography.Ready(Key.Mid(2),Key.StartsWith(TEXT("u-")));continue;}
             if(!Probe.Contains(Key)&&!InFlight.Contains(Key))continue;
             if(InFlight.Contains(Key))Committed.Add(Key);
             else Probe.Add(Key,0.);
@@ -514,6 +514,7 @@ void ANRHUD::DrawAtlasLayers(float W,float H,float CX,float CY,double R){
     }
     if(!AtlasStream)return;
     auto& S=*AtlasStream;S.Visible.Reset();S.GroundCredits.Reset();S.SharedOnScreen=false;
+    S.Geography.LandVisible=false;
     if(Zoom<3.1)return;
     const auto Central=Mercator(ViewLat,ViewLon)/double(Tiles);
     const double Now=FPlatformTime::Seconds();
@@ -554,8 +555,25 @@ void ANRHUD::DrawAtlasLayers(float W,float H,float CX,float CY,double R){
         if(auto* Image=AtlasTextures.FindChecked(Pair.Key).Get())
             VisibleMapLayers.Add({T.Z,T.X,T.Y,T.Z,Pair.Key,Image,nullptr});
     }
-    VisibleMapLayers.Sort([](const auto& A,const auto& B){return A.Detail<B.Detail;});
+    #include "NRAtlasLand.inl"
+    const int32 NativeLevel=FMath::Min(14,AtlasZ(Zoom));
+    auto AboveLand=[&](const FMapLayer& Feature){
+        if(Feature.Detail<NativeLevel)return false;
+        if(Feature.Credit){
+            const auto& Credit=*Feature.Credit;
+            return !Credit.Contains(TEXT("Sentinel"))&&!Credit.Contains(TEXT("EOX"))&&!Credit.Contains(TEXT("GIBS"));
+        }
+        const auto Leaf=FPaths::GetCleanFilename(S.Resident.FindChecked(Feature.Key).Source);
+        return !Leaf.StartsWith(TEXT("eox-"))&&!Leaf.StartsWith(TEXT("s2-"))&&!Leaf.StartsWith(TEXT("nasa-"))&&
+               !Leaf.StartsWith(TEXT("sentinel-"));
+    };
+    VisibleMapLayers.Sort([&](const auto& A,const auto& B){
+        const bool First=AboveLand(A),Second=AboveLand(B);
+        return First==Second?A.Detail<B.Detail:!First;
+    });
+    bool WithLand=false;
     for(const auto& T:VisibleMapLayers){
+        if(!WithLand&&AboveLand(T)){DrawLand();WithLand=true;}
         const auto& Key=T.Key;
         const double Scale=Tiles/double(1<<T.Z);
         const int32 Seg=T.Z>=13?1:T.Z>=10?2:T.Z<=7?8:4;
@@ -591,4 +609,5 @@ void ANRHUD::DrawAtlasLayers(float W,float H,float CX,float CY,double R){
         if(Alpha<1.f)for(auto& Tri:Tris)Tri.V0_Color.A=Tri.V1_Color.A=Tri.V2_Color.A=Alpha;
         DrawAtlasTriangles(Canvas,T.Image,Tris);
     }
+    if(!WithLand)DrawLand();
 }

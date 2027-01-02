@@ -1,11 +1,6 @@
 // Index only published geometry. The index borrows the render buffers and
 // cannot outlive their components. Both regional water and the short-range
 // river overlay use the same query and actor-local coordinates.
-namespace NRSurfaceQuery {
-inline FIntPoint Bucket(const FVector& P){
-    return FIntPoint(FMath::FloorToInt(P.X/3200.),FMath::FloorToInt(P.Y/3200.));
-}
-}
 void ANRGameMode::PublishWater(UProceduralMeshComponent* Component,int32 Slot){
     WaterPatches.RemoveAll([&](const FWaterPatch& A){
         return !A.Component.IsValid()||!IsValid(A.Component->GetOwner())||A.Component.Get()==Component;
@@ -13,17 +8,7 @@ void ANRGameMode::PublishWater(UProceduralMeshComponent* Component,int32 Slot){
     if(!Component)return;
     const auto* Sec=Component->GetProcMeshSection(Slot);if(!Sec)return;
     auto& Patch=WaterPatches.AddDefaulted_GetRef();Patch.Component=Component;Patch.Slot=Slot;
-    const auto& Indices=Sec->ProcIndexBuffer;const auto& Vertices=Sec->ProcVertexBuffer;
-    for(int K=0;K+2<Indices.Num();K+=3){
-        const auto& A=Vertices[Indices[K]].Position;
-        const auto& B=Vertices[Indices[K+1]].Position;
-        const auto& C=Vertices[Indices[K+2]].Position;
-        const auto Lo=NRSurfaceQuery::Bucket(A.ComponentMin(B).ComponentMin(C));
-        const auto Hi=NRSurfaceQuery::Bucket(A.ComponentMax(B).ComponentMax(C));
-        if(int64(Hi.X-Lo.X+1)*(Hi.Y-Lo.Y+1)>64){Patch.Large.Add(K);continue;}
-        for(int X=Lo.X;X<=Hi.X;X++)for(int Y=Lo.Y;Y<=Hi.Y;Y++)
-            Patch.Cells.FindOrAdd(FIntPoint(X,Y)).Add(K);
-    }
+    NRSurfaceQuery::Index(Sec,Patch);
 }
 bool ANRGameMode::PublishedWaterLevel(const FVector& Point,double& Level,bool RegionalOnly)const{
         bool Found=false;

@@ -74,11 +74,16 @@ struct ANRGameMode::FCitySurvey {
         const double Span=RegionSize*100./TileWidth;
         return {(TileWidth*.5-Sec/TileWidth-.5)*Span,(Sec%TileWidth+.5-TileWidth*.5)*Span};
     }
-    NRSheet::FIndex Footprints;
+    NRSheet::FIndex Footprints,PaintFootprints;
+    bool bBuildingTrackwork=false;
     void Store(NRRoadRuntime::FBatch& Batch){
         if(Cancelled.load())return;
         NRSheet::Resolve(Batch.Concrete,Footprints,2.4);
-        NRSheet::Resolve(Batch.Paint,.18);
+        NRSheet::Resolve(Batch.Paint,PaintFootprints,.18);
+        if(!bBuildingTrackwork){
+            NRPassage::Trim(Batch.Barrier,CorridorGraph.Driving);
+            NRPassage::Trim(Batch.Trim,CorridorGraph.Driving);
+        }
         auto Layer=[&](FNRMeshData& Mesh,int32 Slot){
             if(Mesh.I.IsEmpty())return;
             auto& C=Chunks.AddDefaulted_GetRef();

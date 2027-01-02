@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Async/Future.h"
+#include "NRRiverTerrain.h"
 
 // All coordinates and heights here are in centimetres in the active tangent plane.
 // The original DEM and its provenance are retained separately by the region.
@@ -120,6 +121,38 @@ struct FChannel {
     double North,South,LeftN,RightN,LeftS,RightS;
     double WaterZ=0.;
     bool bHasWater=false;
+    struct FSheet {
+        FVector2D Mid=FVector2D::ZeroVector;
+        double Span=0.;
+        NRRiver::ReachField Surface;
+    };
+    TSharedPtr<const FSheet,ESPMode::ThreadSafe> Sheet;
+    double At(const FVector2D& Pt)const{
+        if(!Sheet||Sheet->Span<1.||Sheet->Surface.knots.empty())return WaterZ;
+        // Project bridge approaches onto the nearest valid cross-section
+        // so abutments never read unobserved land knots as zero water height.
+        const double X=FMath::Clamp(Pt.X,South,North);
+        const double T=FMath::Clamp((North-X)/FMath::Max(.0001,North-South),0.,1.);
+        const double Y=FMath::Clamp(Pt.Y,FMath::Lerp(LeftN,LeftS,T),FMath::Lerp(RightN,RightS,T));
+        return Sheet->Surface.at(.5+(Y-Sheet->Mid.Y)/Sheet->Span,.5-(X-Sheet->Mid.X)/Sheet->Span);
+    }
+    template<class DEM>
+    static void AddTile(TArray<FChannel>& Into,const TArray<NRRiver::Section>& Rows,
+                        FVector2D Mid,double Span,DEM Ground){
+        if(Rows.IsEmpty()||Span<1.)return;
+        NRRiver::ReachField Field;
+        Field.build(Rows.GetData(),Rows.Num(),Span,[&](double U,double V){
+            return Ground(FVector2D(Mid.X+(.5-V)*Span,Mid.Y+(U-.5)*Span));
+        });
+        auto Shared=MakeShared<FSheet,ESPMode::ThreadSafe>();
+        Shared->Mid=Mid;Shared->Span=Span;Shared->Surface.knots.swap(Field.knots);
+        auto East=[&](double U){return Mid.Y+(U-.5)*Span;};
+        for(int32 I=0;I<Rows.Num();++I){
+            const auto& R=Rows[I];
+            Into.Add(FChannel{Mid.X+(.5-R.y0)*Span,Mid.X+(.5-R.y1)*Span,
+                East(R.l0),East(R.r0),East(R.l1),East(R.r1),Field.levels[I],true,Shared});
+        }
+    }
 };
 struct FSurvey {
     int32 Grid=0,Sections=1,Side=0;

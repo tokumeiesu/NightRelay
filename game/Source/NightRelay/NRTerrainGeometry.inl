@@ -1,6 +1,6 @@
     const int32 Step=TileGrid-1,TX=Section%TileWidth,TY=Section/TileWidth,Stride=bNear||Graded||Step%4!=0?1:4;
     FNRMeshData Data;
-    FNRMeshData BridgeSupport,BaseBridgeTerrain;TArray<FRiverRoadSupport> TileBridgeSupports;
+    TArray<FRiverRoadSupport> TileBridgeSupports;
     // Same geographic field for every tile and LOD. These vertex pigments
     // are the fallback A input; source photography remains the B input.
     const double TintSpan=RegionSize*100./TileWidth;
@@ -90,9 +90,4 @@
     // Both contact and imagery already used GroundCell at the same resolution.
     NRRoadRuntime::CutRamps(Data,RampCuts);
 
-    if(!BaseBridgeTerrain.I.IsEmpty())NRRoadRuntime::CutRamps(BaseBridgeTerrain,RampCuts);
-    if(!Bores.IsEmpty()){
-        NRRoadRuntime::CutRamps(Data,Bores);
-        if(!BaseBridgeTerrain.I.IsEmpty())NRRoadRuntime::CutRamps(BaseBridgeTerrain,Bores);
-    }
-    #include "NRRiverRoadCollision.inl"
+    if(!Bores.IsEmpty())NRRoadRuntime::CutRamps(Data,Bores);

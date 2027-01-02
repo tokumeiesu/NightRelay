@@ -20,7 +20,15 @@ const sourceOf=(b)=>b.openSource??({'plateau:measuredHeight':'plateau','overture
 const srcTier=b=>providers.get(sourceOf(b))?.tier??3;
 const detail=b=>finite(b.openLOD)?b.openLOD:(b.observedHeight?1:0);
 const priority=b=>({'overture':0,'osm':1,'gba':2,'ms-buildings':3,'open-buildings':4}[sourceOf(b)]??0);
-const rank=(a,b)=>srcTier(a)-srcTier(b)||(srcTier(a)===3?priority(a)-priority(b):0)||detail(b)-detail(a)||
+const evidence=b=>!b.ring?0:digest(b.openShape)?0:finite(b.observedHeight)?1:2;
+function prefer(q,rules,role){
+ const ids=rules?.[role];
+ if(!Array.isArray(ids)||!ids.length)return q;
+ const i=ids.indexOf(sourceOf(q));
+ return {...q,openPreference:i<0?ids.length:i};
+}
+const rank=(a,b)=>(a.openPreference??0)-(b.openPreference??0)||evidence(a)-evidence(b)||srcTier(a)-srcTier(b)||
+  (srcTier(a)===3?priority(a)-priority(b):0)||detail(b)-detail(a)||
   Number(!!b.openShape)-Number(!!a.openShape)||Number(!!b.observedHeight)-Number(!!a.observedHeight)||Number(!!a.openAncestor)-Number(!!b.openAncestor)||
   (a.openError??0)-(b.openError??0)||(b.openYear??0)-(a.openYear??0)||
   String(a.openShape??a.id??'').localeCompare(String(b.openShape??b.id??''));
@@ -41,7 +49,9 @@ export async function readOpen(dir,t){
   return q;
  }catch{return null;}
 }
-async function importChanged(dir,ms){
+async function importChanged(dir,ms,previous){
+ const prefs=await stat(resolve(dir,'open-earth-v1','selection.json')).catch(()=>null);
+ if(prefs?prefs.mtimeMs>ms:previous&&Object.keys(previous).length)return true;
  const root=resolve(dir,'open-earth-v1','imports');
  try{
   if((await stat(root)).mtimeMs>ms)return true;
@@ -86,7 +96,7 @@ async function reserve(dir,t,ms){
 }
 export function refreshIn(snapshot){
  if(hidden()||!process.env.NIGHTRELAY_GEO_PYTHON)return 0;
- if(!snapshot||snapshot.queueVersion!==2)return 35;
+ if(!snapshot||snapshot.queueVersion!==3)return 35;
  const seconds=Number(snapshot.nextFetch??0)-Date.now()/1000;
  return Number.isFinite(seconds)?Math.min(1800,Math.max(20,Math.ceil(seconds))):60;
 }
@@ -95,7 +105,7 @@ export async function loadOpen(dir,t,{cached,lat,lon,seconds=34,megabytes=100,of
  const python=process.env.NIGHTRELAY_GEO_PYTHON;
  if(!valid(t)||hidden()||!python||!isAbsolute(python))return old;
  const stamp=Number(old?.updated??0)*1000;
- if(!force&&!manual&&!local&&!sources?.length&&old?.queueVersion===2&&Number(old.nextFetch)*1000>Date.now()&&Date.now()-stamp<1800000&&!await importChanged(dir,stamp))return old;
+ if(!force&&!manual&&!local&&!sources?.length&&old?.queueVersion===3&&Number(old.nextFetch)*1000>Date.now()&&Date.now()-stamp<1800000&&!await importChanged(dir,stamp,old?.priorities))return old;
  seconds=Math.max(4,Math.min(21600,seconds));megabytes=Math.max(1,Math.min(4000,megabytes|0));
  const timeout=seconds*1000+13000;
  const release=await reserve(dir,t,timeout);
@@ -246,6 +256,7 @@ function matchRoad(r,q){
  if(!q.lanes&&r.lanes)q.lanes=r.lanes;
  if(!q.openSource||rank(r,q)<0){
   q.openSource=r.openSource;q.openTier=r.openTier;q.openLOD=r.openLOD;
+  if(r.openPreference!=null)q.openPreference=r.openPreference;
  }
 }
 export function chooseRoads(base,open){
@@ -357,9 +368,21 @@ function surveySummary(q,atlas){
   if(!b.openSource)continue;
   const r=get(b.openSource);r.buildings++;
   if(b.openShape)r.models++;
-  if(finite(b.openLOD))r.lod=Math.max(r.lod,b.openLOD);
+  if(finite(b.openLOD)){
+   r.lod=Math.max(r.lod,b.openLOD);
+   const group=r.byLOD??={};group[b.openLOD]=(group[b.openLOD]??0)+1;
+   if(b.openShape)r.modelLOD=Math.max(r.modelLOD??0,b.openLOD);
+  }
  }
- for(const road of q.roads)if(road.openSource)get(road.openSource).roads++;
+ for(const road of q.roads)if(road.openSource){
+  const r=get(road.openSource);r.roads++;
+  if(road.bridge)r.bridges=(r.bridges??0)+1;
+  if(road.tunnel)r.tunnels=(r.tunnels??0)+1;
+  r.roadLOD=Math.max(r.roadLOD??0,road.openLOD??0);
+ }
+ for(const item of q.openAssets??[])if(item.openSource){
+  const r=get(item.openSource);r.assets=(r.assets??0)+1;
+ }
  for(const ground of atlas.terrain?.sources??[]){
   const r=get(ground.source);r.resolution=Math.min(r.resolution??1e6,ground.resolution);
  }
@@ -373,8 +396,12 @@ export function mergeOpen(d,atlas,focus={}){
  if(!d&&!atlas.buildings.length&&!atlas.roads.length&&!atlas.assets.length&&!atlas.terrain)return null;
  const base=d??{tile:atlas.tile,buildings:[],roads:[],size:atlas.size};
  const q={...base,openRevision:atlas.revision,openCity:atlas.cityRevision,openRoad:atlas.roadRevision};
- q.buildings=chooseBuildings(base.buildings??[],atlas.buildings,atlas.tile,focus,atlas.size);
- q.roads=chooseRoads(base.roads??[],atlas.roads);
+ const prefs=atlas.priorities;
+ const building=b=>prefer(b,prefs,'buildings');
+ const road=r=>prefer(r,prefs,r.bridge?'bridges':r.tunnel?'tunnels':'roads');
+ q.buildings=chooseBuildings((base.buildings??[]).map(building),atlas.buildings.map(building),atlas.tile,focus,atlas.size);
+ q.roads=chooseRoads((base.roads??[]).map(road),atlas.roads.map(road));
+ q.openCoverage=atlas.coverage;
  q.openAssets=atlas.assets.filter(a=>digest(a.openShape)&&Array.isArray(a.geo)&&a.geo.length===2&&a.geo.every(finite)).slice(0,2500);
  q.openSources=Object.entries(atlas.credits??{}).flatMap(([id,text])=>providers.has(id)?[{id,credit:String(text).slice(0,230),homepage:providers.get(id).homepage}]:[]);
  for(const note of atlas.notices??[]){
@@ -390,7 +417,11 @@ export function mergeOpen(d,atlas,focus={}){
 // bounded near-field subset is sent by a live section for immediate use.
 export async function attachModels(dir,objects,bytes=3*1024*1024){
  let left=bytes,expanded=10000000,limit=720;
- for(const b of objects){
+ const modelJobs=objects.flatMap((b,i)=>digest(b.openShape)&&!b.openModel?[{b,i}]:[]);
+ // Keep distance ordering, but reserve the first pass in each neighborhood
+ // for detailed meshes. The original gameplay array is never re-ordered.
+ modelJobs.sort((a,b)=>Math.floor(a.i/80)-Math.floor(b.i/80)||detail(b.b)-detail(a.b)||a.i-b.i);
+ for(const {b} of modelJobs){
   const k=b.openShape;
   if(!digest(k)||b.openModel)continue;
   if(left<128||limit<1||expanded<1024)break;

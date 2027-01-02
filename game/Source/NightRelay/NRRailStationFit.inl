@@ -14,8 +14,13 @@
             Candidate.Center=Pin.P+Candidate.Side*Shift+FVector::UpVector*FPlatform::StepHeight;
             using FRow=FPlatform::FRow;
             auto Safe=[&](const FRow& Row){
-                for(double D:{-H.Width*.5+14.,0.,H.Width*.5,H.Width*.5+108.,H.Width*.5+207.})
-                    if(Net.InTrainWay(Row.Center+Row.Out*D,15.,390.))return false;
+                // Cover the slab, its fascia and the rear service gallery.
+                // Sample tightly enough to include diagonal tracks at joints.
+                const int32 AcrossCount=FMath::CeilToInt((H.Width+193.)/86.);
+                for(int32 K=0;K<=AcrossCount;++K){
+                    const double D=FMath::Lerp(-H.Width*.5+14.,H.Width*.5+207.,double(K)/AcrossCount);
+                    if(Net.InTrainWay(Row.Center+Row.Out*D,17.,397.))return false;
+                }
                 return true;
             };
             const FRow Middle{Candidate.Center,Candidate.Side};
@@ -28,13 +33,16 @@
                     FPin Next;
                     const auto Want=P+Dir*(Sign*Pitch);
                     const int32 Layer=Net.Spans.IsValidIndex(Pin.Index)?Net.Spans[Pin.Index].Grade:-100;
-                    if(!Net.Nearest(FVector2D(Want),104.,Next,FVector2D(Dir),H.Tram?1:0,Pin.Metro?1:0,P.Z,Layer)||
+                    if(!Net.Nearest(FVector2D(Want),104.,Next,FVector2D(Dir),H.Tram?1:0,Pin.Metro?1:0,P.Z,Layer,1,true)||
                        !Next.Tunnel||FMath::Abs(Next.P.Z-P.Z)>14.||((Next.P-P)|Dir)*Sign<105.||
                        (Next.Heading|Dir)<.962||(Candidate.Facing|Next.Heading)<.88)break;
                     const auto Out=FVector::CrossProduct(FVector::UpVector,Next.Heading).GetSafeNormal2D();
                     const FRow Row{Next.P+Out*Shift+FVector::UpVector*FPlatform::StepHeight,Out};
                     const auto& Last=HalfRows[Branch].IsEmpty()?Middle:HalfRows[Branch].Last();
-                    if(!Safe(Row)||((Row.Center-Last.Center)|Dir)*Sign<66.)break;
+                    const FRow Mid{(Row.Center+Last.Center)*.5,(Row.Out+Last.Out).GetSafeNormal2D()};
+                    if(!Safe(Row)||!Safe(Mid)||((Row.Center-Last.Center)|Dir)*Sign<66.)break;
+                    const double Span=FVector::Dist2D(Row.Center,Last.Center);
+                    if(Span>Pitch*1.54||FMath::Abs(Row.Center.Z-Last.Center.Z)>1.+Span*.038)break;
                     HalfRows[Branch].Add(Row);
                     P=Next.P;Dir=Next.Heading.GetSafeNormal2D();
                 }

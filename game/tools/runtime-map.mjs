@@ -1,4 +1,5 @@
 // Local worker invoked by native game. No public vector-tile harvesting.
+import {isJapanPhoto} from './jp-photo-region.mjs';
 import {sceneBytes} from './scene-envelope.mjs';
 import {readFile,mkdir,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -88,7 +89,7 @@ async function checkCoverage(entries,dir,getBytes){
 // GSI 5 m source where available; use 10 m source if the 5 m tile is incomplete.
 // Never merge different height datums in one lattice.
 export async function japanTerrain(dir,t,getBytes,{partial=false}={}){
- const pos=tileCenter(t);if(pos.lat<24||pos.lat>46||pos.lon<123||pos.lon>146)return null;
+ const pos=tileCenter(t);if(!isJapanPhoto(pos.lat,pos.lon))return null;
  const folder=resolve(dir,'gsi-dem-v1',key(t));await mkdir(folder,{recursive:true});
  for(const kind of ['dem5a_png','dem_png']){
   try{
@@ -124,7 +125,7 @@ export async function runtimeWindow(lat,lon,dir,{explicitDetail=false,getBytes=g
   const folder=resolve(dir,'regions',key(t));await mkdir(folder,{recursive:true});d.photo=false;d.photoDetail=false;d.photoDetailGrid=4;d.photoAttribution='';d.photoEOX=false;d.photoSentinel=false;d.photoGlobal=false;d.photoSwiss=false;d.photoTemporal=false;
   try{jpegSize(await checked(resolve(folder,'photo.jpg'),4*1024*1024));d.photo=true;d.photoAttribution=GSI;}catch{
    // On-demand raster display within Japan only, one center tile per window. Credit GSI and GRUS.
-   const pos=tileCenter(t);if(t.dx===0&&t.dy===0&&pos.lat>=24&&pos.lat<=46&&pos.lon>=123&&pos.lon<=146){try{const image=await bounded(`https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/14/${t.x}/${t.y}.jpg`,'cyberjapandata.gsi.go.jp',4*1024*1024);jpegSize(image);const f=resolve(folder,'photo.jpg');await atomic(f,image);await atomic(f+'.sha256',sha(image));d.photo=true;d.photoAttribution=GSI;}catch(e){warnings.push('GSI photo unavailable: '+e.message);}}
+   const pos=tileCenter(t);if(t.dx===0&&t.dy===0&&isJapanPhoto(pos.lat,pos.lon)){try{const image=await bounded(`https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/14/${t.x}/${t.y}.jpg`,'cyberjapandata.gsi.go.jp',4*1024*1024);jpegSize(image);const f=resolve(folder,'photo.jpg');await atomic(f,image);await atomic(f+'.sha256',sha(image));d.photo=true;d.photoAttribution=GSI;}catch(e){warnings.push('GSI photo unavailable: '+e.message);}}
   }
   if(!d.photo&&globalPhoto&&swiss(t)){try{await cachedJpeg(resolve(folder,'swiss-photo.jpg'),swissUrl(t),'wmts.geo.admin.ch',t.dx===0&&t.dy===0?bounded:async()=>{throw Error('Swiss cache only for neighbors');},[256,256]);d.photo=d.photoSwiss=true;d.photoAttribution=SWISS;}catch(e){if(t.dx===0&&t.dy===0)warnings.push('Swiss imagery: '+e.message);}}
   const epochPhoto=globalPhoto?(await activeTemporalGround(dir,t,{enqueue:t.dx===0&&t.dy===0}).catch(()=>null)):null;
@@ -133,7 +134,7 @@ export async function runtimeWindow(lat,lon,dir,{explicitDetail=false,getBytes=g
   if(!d.photo&&globalPhoto){try{const f=resolve(folder,'sentinel-photo.jpg');if(await sentinelTile(f,t,{getBytes:bounded,warp:t.dx===0&&t.dy===0?process.env.NIGHTRELAY_GDALWARP:'',translate:t.dx===0&&t.dy===0?process.env.NIGHTRELAY_GDALTRANSLATE:'',python:t.dx===0&&t.dy===0?process.env.NIGHTRELAY_GEO_PYTHON:''})){d.photo=true;d.photoSentinel=true;d.photoAttribution=SENTINEL;}}catch(e){warnings.push('Sentinel: '+e.message);}}
   if(!d.photo&&globalPhoto&&t.dx===0&&t.dy===0){try{await cachedJpeg(resolve(folder,'global-photo.jpg'),groundUrl(t),'gibs.earthdata.nasa.gov',bounded,[256,256]);d.photo=true;d.photoGlobal=true;d.photoAttribution=NASA;}catch(e){warnings.push('NASA imagery: '+e.message);}}
   // Existing independently exported, explicitly licensed tiles take precedence. Never fetch Google/Bing.
-  if(t.dx===0&&t.dy===0){await exportMSFS(dir,t);try{d.photoAttribution=await importExternalDetail(resolve(dir,'external-xyz'),folder,t,jpegSize);d.photo=d.photoDetail=true;d.photoGlobal=false;d.photoSentinel=false;d.photoEOX=false;d.photoSwiss=false;}catch{try{const allowed=swiss(t)||(d.lat>=24&&d.lat<=46&&d.lon>=123&&d.lon<=146);if(!allowed)throw Error('No supported regional aerial provider');try{d.photoAttribution=await loadDetail(folder,t,{grid:16,offline:!explicitDetail,getBytes:bounded,jpegSize});d.photoDetailGrid=16;}catch{try{d.photoAttribution=await loadDetail(folder,t,{grid:8,offline:!explicitDetail,getBytes:bounded,jpegSize});d.photoDetailGrid=8;}catch{d.photoAttribution=await loadDetail(folder,t,{offline:!explicitDetail,getBytes:bounded,jpegSize});}}d.photo=d.photoDetail=true;d.photoGlobal=false;d.photoSentinel=false;d.photoEOX=false;d.photoSwiss=swiss(t);}catch{}}}
+  if(t.dx===0&&t.dy===0){await exportMSFS(dir,t);try{d.photoAttribution=await importExternalDetail(resolve(dir,'external-xyz'),folder,t,jpegSize);d.photo=d.photoDetail=true;d.photoGlobal=false;d.photoSentinel=false;d.photoEOX=false;d.photoSwiss=false;}catch{try{const allowed=swiss(t)||(isJapanPhoto(d.lat,d.lon));if(!allowed)throw Error('No supported regional aerial provider');try{d.photoAttribution=await loadDetail(folder,t,{grid:16,offline:!explicitDetail,getBytes:bounded,jpegSize});d.photoDetailGrid=16;}catch{try{d.photoAttribution=await loadDetail(folder,t,{grid:8,offline:!explicitDetail,getBytes:bounded,jpegSize});d.photoDetailGrid=8;}catch{d.photoAttribution=await loadDetail(folder,t,{offline:!explicitDetail,getBytes:bounded,jpegSize});}}d.photo=d.photoDetail=true;d.photoGlobal=false;d.photoSentinel=false;d.photoEOX=false;d.photoSwiss=swiss(t);}catch{}}}
   entries.push(d);
  }
  for(const entry of entries){
@@ -152,7 +153,7 @@ export async function runtimeWindow(lat,lon,dir,{explicitDetail=false,getBytes=g
   Object.assign(d,{photo:true,photoTemporal:true,photoTemporalHash:photo.sha256,photoFile:'temporal-photo.jpg',photoAttribution:photo.credit,photoEOX:photo.eoxIncluded===true});
  }
  export async function basePhoto(dir,t,d,{getBytes=(u,h,m)=>get(u,h,m,6000),globalPhoto=true,warnings=[]}={}){const folder=resolve(dir,'regions',key(t));await mkdir(folder,{recursive:true});Object.assign(d,{photo:false,photoDetail:false,photoDetailGrid:4,photoAttribution:'',photoEOX:false,photoSentinel:false,photoGlobal:false,photoSwiss:false,photoTemporal:false});if(!globalPhoto)return;
-  const p=tileCenter(t),jp=p.lat>=24&&p.lat<=46&&p.lon>=123&&p.lon<=146;
+  const p=tileCenter(t),jp=isJapanPhoto(p.lat,p.lon);
   const choices=[];if(jp)choices.push(['photo.jpg',`https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/14/${t.x}/${t.y}.jpg`,'cyberjapandata.gsi.go.jp',GSI,'']);
   if(swiss(t))choices.push(['swiss-photo.jpg',swissUrl(t),'wmts.geo.admin.ch',SWISS,'photoSwiss']);
   const temporal=await cachedTemporalGround(dir,t);
@@ -182,7 +183,7 @@ export async function quickWindow(lat,lon,dir,{getBytes=(u,h,m)=>get(u,h,m,6000)
  // is in flight. These two lookups cannot issue network requests.
  const vectorTask=Promise.all([vectorLoad(dir,t,{allowNetwork:false}).catch(()=>null),plateau(dir,t)])
   .then(([ov,survey])=>({value:fuse(ov,survey,{tile:t,lat,lon})}),error=>({error}));
- let d;try{d=await cacheTile(dir,t);}catch{try{const high=centerOnly?await gsiTask:null;if(high){const pos=tileCenter(t);d={schema:1,source:high.source,tile:t,...pos,size:40075016.68557849*Math.cos(pos.lat*Math.PI/180)/2**t.z,roads:[],buildings:[],land:[],terrain:high};}else d=await terrainOnly(dir,t,getBytes);}catch(e){const high=await gsiTask;if(!high){await photoTask;throw e;}const pos=tileCenter(t);d={schema:1,source:high.source,tile:t,...pos,size:40075016.68557849*Math.cos(pos.lat*Math.PI/180)/2**t.z,roads:[],buildings:[],land:[],terrain:high};}}const {value:v,error:vectorError}=await vectorTask;if(vectorError)throw vectorError;if(v){if(v.roads.length)d.roads=v.roads;if(v.buildings.length)d.buildings=mergeMappedAppearance(d.buildings,v.buildings,{legacyOpen:d.source==="OpenFreeMap / OpenMapTiles / OpenStreetMap (ODbL)"});d.source=[...new Set([d.source,v.source])].filter(Boolean).join(' | ');}await photoTask;images.photoBaseAttribution=images.photoAttribution;const folder=resolve(dir,'regions',key(t)),p=tileCenter(t),regional=swiss(t)||(p.lat>=24&&p.lat<=46&&p.lon>=123&&p.lon<=146);
+ let d;try{d=await cacheTile(dir,t);}catch{try{const high=centerOnly?await gsiTask:null;if(high){const pos=tileCenter(t);d={schema:1,source:high.source,tile:t,...pos,size:40075016.68557849*Math.cos(pos.lat*Math.PI/180)/2**t.z,roads:[],buildings:[],land:[],terrain:high};}else d=await terrainOnly(dir,t,getBytes);}catch(e){const high=await gsiTask;if(!high){await photoTask;throw e;}const pos=tileCenter(t);d={schema:1,source:high.source,tile:t,...pos,size:40075016.68557849*Math.cos(pos.lat*Math.PI/180)/2**t.z,roads:[],buildings:[],land:[],terrain:high};}}const {value:v,error:vectorError}=await vectorTask;if(vectorError)throw vectorError;if(v){if(v.roads.length)d.roads=v.roads;if(v.buildings.length)d.buildings=mergeMappedAppearance(d.buildings,v.buildings,{legacyOpen:d.source==="OpenFreeMap / OpenMapTiles / OpenStreetMap (ODbL)"});d.source=[...new Set([d.source,v.source])].filter(Boolean).join(' | ');}await photoTask;images.photoBaseAttribution=images.photoAttribution;const folder=resolve(dir,'regions',key(t)),p=tileCenter(t),regional=swiss(t)||(isJapanPhoto(p.lat,p.lon));
  // Select the finest complete cached atlas, including approved independent MSFS exports.
  for(const grid of [16,8,4]){let credit='';try{credit=await importExternalDetail(resolve(dir,'external-xyz'),folder,t,jpegSize,{grid});}catch{if(regional)try{credit=await loadDetail(folder,t,{grid,offline:true,getBytes,jpegSize});}catch{}}if(credit){Object.assign(images,{photo:true,photoDetail:true,photoDetailGrid:grid,photoAttribution:credit});break;}}
  // Try the already installed MSFS cache only for the foreground center, not a network crawl.
@@ -209,7 +210,7 @@ export async function prefetchFringe(lat,lon,dir,dx,dy,{getBytes=(u,h,m)=>get(u,
   const image={};try{await photoLoad(dir,t,image,{getBytes,warnings});if(image.photo)photos++;}catch(e){warnings.push(key(t)+' imagery: '+e.message);}
  }
  // Base terrain and photos for every fringe tile take precedence. Then warm regional z16, with a bounded pass per tile.
- if(warmDetail&&!driveOnly)for(const t of fringe){const p=tileCenter(t);if(!(swiss(t)||(p.lat>=24&&p.lat<=46&&p.lon>=123&&p.lon<=146)))continue;const folder=resolve(dir,'regions',key(t));try{await mkdir(folder,{recursive:true});await loadDetail(folder,t,{grid:4,timeBudgetMs:6000,getBytes,jpegSize});}catch{}}
+ if(warmDetail&&!driveOnly)for(const t of fringe){const p=tileCenter(t);if(!(swiss(t)||(isJapanPhoto(p.lat,p.lon))))continue;const folder=resolve(dir,'regions',key(t));try{await mkdir(folder,{recursive:true});await loadDetail(folder,t,{grid:4,timeBudgetMs:6000,getBytes,jpegSize});}catch{}}
  return {ready,photos,total:fringe.length,warnings};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

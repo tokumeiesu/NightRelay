@@ -672,7 +672,8 @@ private:
     TOptional<FVector2D> WarpPhotoPrimeDest;
     bool bWarpPhotoPrimed=false;
     double GroundPhotoQueueAudit=0.;
-    mutable FString WaterGridKey; mutable TArray<double> WaterGrid; mutable double WaterGridRetry=0; mutable FString OceanMaskKey; mutable TSet<int32> OceanIndices; mutable double OceanMaskRetry=0; mutable FString LakeGridKey; mutable TMap<int32,FVector2D> LakeGrid; mutable double LakeGridRetry=0;
+    struct FHydroCache;
+    mutable TSharedPtr<FHydroCache> HydroCache;
     void PollWater(); void UpdateWaterVisual();
     struct FWaterPatch {
         TWeakObjectPtr<UProceduralMeshComponent> Component;
@@ -680,10 +681,14 @@ private:
         TMap<FIntPoint,TArray<int32>> Cells;
         TArray<int32> Large;
     };
+    struct FWaterBuild;
+    void CommitWater(int32 Section,UProceduralMeshComponent* Mesh);
+    TMap<TWeakObjectPtr<UProceduralMeshComponent>,TSharedPtr<FWaterBuild>> StagedWater;
+    TMap<int32,FDateTime> AppliedWater;
     TArray<FWaterPatch> WaterPatches;
     void PublishWater(UProceduralMeshComponent* Component,int32 Slot);
     UPROPERTY() TMap<int32,TObjectPtr<AActor>> WaterVisualActors;
-    TSet<int32> WaterVisualDone, RiverBedsApplied; double WaterVisualNext=0; FString TerrainDatum;
+    TSet<int32> RiverBedsApplied; double WaterVisualNext=0; FString TerrainDatum;
     FProcHandle WaterWorker; double WaterNext=0,WaterStarted=0;
     void PollPrefetch(); void StopPrefetch();
 #if !UE_BUILD_SHIPPING

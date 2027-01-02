@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "updatedAt": "2027-01-02",
+  "stories": [
+    {
+      "modId": "kyokai-zankyo",
+      "title": "境界残響",
+      "version": "0.1.0",
+      "author": "NightRelay Team",
+      "license": "CC-BY-NC-SA-4.0 (story text)",
+      "economyPolicy": "standard",
+      "tags": ["公式サンプル", "怪異", "異能", "東京", "経営"],
+      "description": "怪異対策局の4人パーティが裂けた境界で分断され、2人は行方不明、残留相棒とは決裂。怪異と共鳴し会社を育てながら仲間と真理を追う群像劇。",
+      "recommendedRegions": ["jp-tokyo", "jp-osaka", "jp-fukuoka"],
+      "bundled": true,
+      "downloadUrl": ""
+    }
+  ]
+}

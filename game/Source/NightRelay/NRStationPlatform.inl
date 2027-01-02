@@ -4,7 +4,7 @@ const bool Tram=Row.StopLink.Mode==TEXT("tram");
 #include "NRIslandPlatformPlan.inl"
 FVector Track,RailBase;
 double End=0.,Width=0.,Gap=0.,Ramp=0.;
-const double Rise=Tram?31.:95.;
+const double Rise=Tram?31.:NRTransportRail::FPlatform::StepHeight;
 bool bIsland=false,Elevated=false;
 const bool Close=FVector::Dist2D(XY,Focus)<15500.;
 const auto Direction=NRRoadFixture::Facing(StationRow.bStationGeometry?StationRow.StationAxis:Row.StopLink.Axis);
@@ -38,7 +38,7 @@ for(bool UseIsland:{true,false}){
     double NormalZ=0.;
     if(!PlatformGround(Track,RailBase,NormalZ,true)||NormalZ<.92)continue;
     const auto LayoutAxis=UseIsland?IslandPlan.Along:LegacyAxis;
-    Gap=UseIsland?185.:Tram?149.:165.;
+    Gap=UseIsland?185.:Tram?149.:NRTransportRail::FPlatform::TrainClear;
     Elevated=UseIsland?IslandPlan.Grade>0:StationRow.bStationGeometry&&StationRow.StationGrade>0;
     Ramp=UseIsland?0.:Tram?210.:Elevated?FMath::Max(1050.,StationRow.StationRise*2.45):505.;
     if(UseIsland){
@@ -62,7 +62,7 @@ for(bool UseIsland:{true,false}){
     for(int32 Attempt=0;Attempt<MaxAttempts&&!Width;++Attempt){
         const bool CompactTram=Tram&&Attempt>=4;
         const bool Short=Attempt>=2;
-        const double TryGap=CompactTram?115.:Gap;
+        const double TryGap=CompactTram?137.:Gap;
         const double Side=(StationRow.bStationGeometry?StationRow.StationHand:Row.StopLink.Hand)*(Attempt%2?-1.:1.);
         F=UseIsland?LayoutAxis*(FVector::DotProduct(FVector::CrossProduct(Up,LayoutAxis),IslandPlan.Across)>0.?1.:-1.):LayoutAxis*Side;
         S=FVector::CrossProduct(Up,F);
@@ -125,10 +125,14 @@ G=RailBase+S*Gap+Up*(Rise+(Elevated?(bIsland?IslandPlan.Rise:StationRow.StationR
 NRTransportRail::FPin StationPin;
 if(CorridorGraph.Railway.Nearest(FVector2D(Track),530.,StationPin,FVector2D(F),Tram?1:0,-1,G.Z-Rise,StationRow.StationGrade)){
     if(StationPin.Tunnel)continue;
-    G.Z=StationPin.P.Z+Rise;
+    if(FMath::Abs(StationPin.Heading|F)<.86)continue;
+    const auto Correction=StationPin.P-Track;
+    if(FMath::Abs(Correction|S)>304.)continue;
+    G+=S*(Correction|S);G.Z=StationPin.P.Z+Rise;
     if(Elevated)Ramp=FMath::Max(Ramp,2.2*FMath::Max(0.,G.Z-RailBase.Z));
 }
 const auto At=[&](double X,double Y,double Z){return G+F*X+S*Y+Up*Z;};
+if(CorridorGraph.Railway.InPlatformWay(At(-End,Width*.5,0.),At(End,Width*.5,0.),S,Width*.5,Elevated?42.:Rise+78.,365.))continue;
 const auto Block=[&](double X,double Y,double Z,double L,double W,double H,FLinearColor Ink){
     Piece(At(X,Y,Z),F,S,L,W,H,Ink);
 };
@@ -145,7 +149,11 @@ else{
     Block(0.,Width*.5,-40.,End*2.,Width,38.,Concrete);
     if(!bIsland)for(double X:{-End*.8,-End*.27,End*.27,End*.8}){
         FVector Support;double Tilt=0.;
-        if(Ground(At(X,Width*.54,0.),Support,Tilt))Piece(Support,F,S,78.,85.,FMath::Max(10.,G.Z-Support.Z-39.),Concrete);
+        if(Ground(At(X,Width*.54,0.),Support,Tilt)){
+            const double Pier=FMath::Max(10.,G.Z-Support.Z-39.);
+            if(!CorridorGraph.Railway.InTrainWay(Support,61.,Pier)&&
+                !CorridorGraph.Driving.Occupied(FVector2D(Support),Support.Z,64.,Pier))Piece(Support,F,S,78.,85.,Pier,Concrete);
+        }
     }
 }
 Block(0.,13.,-14.,End*2.,26.,15.,Pale);
@@ -158,6 +166,7 @@ if(!bIsland)for(double Hand:{-1.,1.}){
     FVector Foot;double Tilt=0.;
     const double Low=PlatformGround(At(B,Width*.5,0),Foot,Tilt,true)?Foot.Z-G.Z+2.:-Rise;
     const auto P0=At(A,0,0),P1=At(B,0,Low),D=S*Width;
+    if(CorridorGraph.Railway.InPlatformWay(P0+D*.5,P1+D*.5,S,Width*.5,Rise+76.,175.))continue;
     if(Hand>0.)FloorPatch(P0,P1,P1+D,P0+D,TileTone);else FloorPatch(P1,P0,P0+D,P1+D,TileTone);
     Quad(P0,P0-Up*(Rise+76.),P1-Up*56.,P1,Concrete);
     Quad(P1+D,P1+D-Up*56.,P0+D-Up*(Rise+76.),P0+D,Concrete);

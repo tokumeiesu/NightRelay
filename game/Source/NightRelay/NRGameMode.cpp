@@ -1,6 +1,11 @@
 #include "NRGameMode.h"
 #include "NREconomy.h"
 #include "NRGameplayUI.h"
+#include "NRStoryMod.h"
+#include "NRStoryUI.h"
+#include "NRCompanion.h"
+#include "NRCompanionUI.h"
+#include "NRCompanionWorld.h"
 #include "NRBreakage.h"
 #include "NRWeather.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -296,7 +301,7 @@ void ANRGameMode::InitGame(const FString& MapName,const FString& Options,FString
     UStaticMesh* Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));if(!Cube){UE_LOG(LogTemp,Error,TEXT("NightRelay bootstrap cube missing"));return;}
     bEarthPreview=StartPreferredWorld();
     if(!bEarthPreview){bInitialRequest=BuildLocalRegion(FPaths::Combine(WorldDir(),TEXT("region.json")),true);if(bInitialRequest){NextRequest=FPlatformTime::Seconds()+3.;if(TerrainSource.Contains(TEXT("ETOPO"))||bTerrainCoverageStale||
-            (TileWidth>1&&TerrainDatum==TEXT("mean-sea-level")&&TerrainSource.Contains(TEXT("Mapzen"))&&CenterLat>=24.&&CenterLat<=46.&&CenterLon>=123.&&CenterLon<=146.))bInitialRequest=false;}}
+            (TileWidth>1&&TerrainDatum==TEXT("mean-sea-level")&&TerrainSource.Contains(TEXT("Mapzen"))&&NRReality::JapanRegion(CenterLat,CenterLon)))bInitialRequest=false;}}
     if(!WorldModeNote.IsEmpty())UE_LOG(LogTemp,Display,TEXT("NightRelay world source: %s"),*WorldModeNote);
     W->SpawnActor<APlayerStart>(StartPosition,bEarthPreview?FRotator(-25,0,0):FRotator::ZeroRotator);
     Sun=W->SpawnActor<ADirectionalLight>();
@@ -1325,7 +1330,7 @@ void ANRGameMode::BuildObjectBatch(int32 Section,FObjectTile& Tile,bool bBuildRo
                 House.SurveyStoreys.Add(H*100.);
             }
         }
-        House.Japan=CenterLat>=24.&&CenterLat<=46.&&CenterLon>=123.&&CenterLon<=146.;
+        House.Japan=NRReality::JapanRegion(CenterLat,CenterLon);
         House.Paint=WallColor;House.Slates=RoofColor;House.RidgeZ=Top;
         House.Base=GroundRing;
         House.Profile(Roof);
@@ -1518,7 +1523,7 @@ OpenHeights.Reset();OpenSurveys.Reset();NewOpenHeights.Reset();ReliefFocus.Reset
     if(auto* PC=Cast<ANRVehicleController>(GetWorld()->GetFirstPlayerController()))PC->OnLocalRegionChange();
     PendingBuildings.Empty();LastGbaRevision.Empty();SceneDone.Empty();SceneRetry.Empty();SceneEvidence.Empty();NextEnrich=0;NextGba=0;NextLivePhoto=0;
     for(auto& Pair:ObjectTiles)ReleaseObjects(Pair.Key);ResetDeckWindow();ObjectTiles.Empty();++MapNameEpoch;BuildingMapNames.Reset();PlaceMapNames.Reset();++MapNameEpoch;PlaceTileBuildingNames.Reset();FacilityCredit.Empty();NextLocalMapPlaces=0;
-    for(auto& Pair:TerrainTiles)if(IsValid(Pair.Value.Get()))Pair.Value->GetOwner()->Destroy();TerrainTiles.Empty();FarTerrain.Empty();for(auto& Pair:WaterVisualActors)if(IsValid(Pair.Value.Get()))Pair.Value->Destroy();WaterVisualActors.Empty();WaterPatches.Reset();WaterVisualDone.Empty();RiverBedsApplied.Empty();WaterVisualNext=0;TerrainDatum.Empty();
+    for(auto& Pair:TerrainTiles)if(IsValid(Pair.Value.Get()))Pair.Value->GetOwner()->Destroy();TerrainTiles.Empty();FarTerrain.Empty();for(auto& Pair:WaterVisualActors)if(IsValid(Pair.Value.Get()))Pair.Value->Destroy();WaterVisualActors.Empty();WaterPatches.Reset();AppliedWater.Empty();StagedWater.Empty();HydroCache.Reset();RiverBedsApplied.Empty();WaterVisualNext=0;TerrainDatum.Empty();
     for(auto& Pair:VegetationActors)if(IsValid(Pair.Value.Get()))Pair.Value->Destroy();VegetationActors.Empty();LandscapeBuilt.Reset();LandscapeLegacy.Reset();LandscapePending.Reset();LandscapeCounts.Reset();LandscapeNext=0.;
     for(auto& A:RegionActors)if(IsValid(A.Get()))A->Destroy();RegionActors.Empty();
     ClearTerrainBakes();CancelRoadPublication();RoadFormation.Reset();GradedSections.Reset();LocalRoadGrade.Reset();TransportGrade.Reset();TransportSections.Reset();
@@ -3077,10 +3082,43 @@ if(TileWidth==1&&SameParent&&LastWarpAccepted>0.&&!bWarpSourceLogged&&!bWarpComp
         }
         Ec.TickRealtime(FDateTime::UtcNow().ToUnixTimestamp());
         if(NowS>=NextEconSave){NextEconSave=NowS+30.;NREconomy::Save();}
+        NRStoryMod::ScanAndLoad(false);
+        NRCompanion::SyncWithMod();
+        NRCompanion::TickIndoorBase(FDateTime::UtcNow().ToUnixTimestamp());
+        NRCompanion::Get().bHasInteractPrompt=false;
         if(auto* PC=GetWorld()->GetFirstPlayerController()){
             auto* VC=Cast<ANRVehicleController>(PC);
             APawn* P=PC->GetPawn();
             ANRCharacter* Drv=VC?VC->GameplayCharacter():Cast<ANRCharacter>(P);
+            if(P)NRStoryMod::EvaluateAnchors(this,P->GetActorLocation(),NowS);
+            if(P){
+                const FVector2D GeoNow=GeographicPosition(P->GetActorLocation());
+                NRCompanionWorld::Tick(GetWorld(),P,GeoNow.X,GeoNow.Y,Hour,NowS,D);
+            }
+            // Compute floating [F] prompt target (Image 4 style)
+            if(P&&VC&&!VC->IsDrivingRoadVehicle()){
+                double BestCar=560.;
+                for(TActorIterator<ANRPlayerRoadPawn> It(GetWorld());It;++It){
+                    if(!IsValid(*It))continue;
+                    const double D=FVector::Dist2D(P->GetActorLocation(),It->GetActorLocation());
+                    if(D<BestCar){
+                        BestCar=D;
+                        auto& CS=NRCompanion::Get();
+                        CS.bHasInteractPrompt=true;
+                        CS.InteractWorldPos=It->GetActorLocation()-It->GetActorRightVector()*88.+FVector(0,0,18.);
+                        CS.InteractLabel=FString::Printf(TEXT("%s に乗車"),*It->ModelKey());
+                        CS.InteractKind=TEXT("vehicle");
+                    }
+                }
+                if(!NRCompanion::Get().bHasInteractPrompt&&NRStoryMod::ActiveMod()&&
+                   NRStoryMod::Get().NearbyAnchorDistM>=0.&&NRStoryMod::Get().NearbyAnchorDistM<=60.){
+                    auto& CS=NRCompanion::Get();
+                    CS.bHasInteractPrompt=true;
+                    CS.InteractWorldPos=P->GetActorLocation()+P->GetActorForwardVector()*180.+FVector(0,0,50.);
+                    CS.InteractLabel=NRStoryMod::Get().NearbyAnchorLabel;
+                    CS.InteractKind=TEXT("anchor");
+                }
+            }
             if(P&&Ec.bTaxiActive){
                 const double TDist=FVector::Dist2D(P->GetActorLocation(),Ec.TaxiTarget);
                 if(TDist<1400.){
@@ -3117,6 +3155,8 @@ if(TileWidth==1&&SameParent&&LastWarpAccepted>0.&&!bWarpSourceLogged&&!bWarpComp
                     Ec.OverlayKind=1;Ec.OverlayUntil=NowS+3.2;
                     Ec.LoseHandCashOnly();NREconomy::Save();
                     if(NRGameplayUI::IsAnyOpen())NRGameplayUI::CloseAll();
+                    if(NRStoryUI::IsOpen())NRStoryUI::Close();
+                    if(NRCompanionUI::IsOpen())NRCompanionUI::Close();
                 }else if(Stars>0&&P){
                     const bool bPoliceSaw=(Drv->Heat().since<1.5);
                     if(bPoliceSaw){
@@ -3140,6 +3180,8 @@ if(TileWidth==1&&SameParent&&LastWarpAccepted>0.&&!bWarpSourceLogged&&!bWarpComp
                             Ec.OverlayKind=2;Ec.OverlayUntil=NowS+3.2;
                             Ec.LoseHandCashOnly();NREconomy::Save();
                             if(NRGameplayUI::IsAnyOpen())NRGameplayUI::CloseAll();
+                            if(NRStoryUI::IsOpen())NRStoryUI::Close();
+                            if(NRCompanionUI::IsOpen())NRCompanionUI::Close();
                         }
                     }else{
                         Ec.ArrestMeter=FMath::Max(0.,Ec.ArrestMeter-double(D)*0.6);
@@ -3154,6 +3196,7 @@ if(TileWidth==1&&SameParent&&LastWarpAccepted>0.&&!bWarpSourceLogged&&!bWarpComp
 #include "NRSessionMenu.inl"
 #include "NRSessionView.inl"
 #include "NRCombatHUD.inl"
+#include "NRSeatHUD.inl"
 void ANRHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -3196,6 +3239,13 @@ void ANRHUD::DrawHUD()
         NRCombatDisplay::Main(D,*C,44);return;
     }
     if(Menu.ShowRadar&&!bEquipmentOpen)DrawMiniMap();
+    FNRSeatReadout Cab;
+    const bool InCab=PC&&PC->SeatReadout(Cab);
+    if(PC&&PC->AtCarDoor()&&!bEquipmentOpen){
+        if(InCab)NRSeatHUD::Draw(D,Cab,H-84.f);
+        if(GM)DrawSourceNotes(GM,P);
+        return;
+    }
     if(!bEquipmentOpen&&!(CombatView&&(C->IsShoulderView()||C->ActionState().Slash.Active())))DrawWorldLife(GM,P);
     if(GM&&C&&!bEquipmentOpen){
         FNRShopScreen Shop;
@@ -3281,6 +3331,15 @@ void ANRHUD::DrawHUD()
         bar(34,float(Gear.health*.01),Gear.health<30.?Danger:Safe,Gear.health<30.?Gold:Aqua,0);
         if(C)bar(54,C->GetStamina()*.01f,Aqua,Lilac,1);
         if(C&&C->InWater())D.pill(TEXT("水泳"),188,34,19.f,Tone(Aqua.R,Aqua.G,Aqua.B,.22f),Aqua,0.f,9.f,true);
+        if(C&&C->IsGliding())D.pill(TEXT("滑空 [Space]"),258,34,19.f,Tone(Safe.R,Safe.G,Safe.B,.26f),Safe,.5f,9.f,true);
+        if(const auto* SMod=NRStoryMod::ActiveMod()){
+            const auto* Obj=NRStoryMod::CurrentObjective();
+            const FString SLabel=Obj?Obj->Text:SMod->Title;
+            const auto& SR=NRStoryMod::Get();
+            const FString Dist=SR.NearbyAnchorDistM>=0.?FString::Printf(TEXT("  (%.0fm)"),SR.NearbyAnchorDistM):FString();
+            D.card(20,DockH+24.f,FMath::Min(380.f,W*.42f),28.f,9.f,Obsidian,Tone(Aqua.R,Aqua.G,Aqua.B,.50f),false);
+            D.label(FString::Printf(TEXT("[F3] %s%s"),*SLabel,*Dist),32,DockH+38.f,11,Aqua,0.f,FMath::Min(356.f,W*.40f),false,true);
+        }
         int wanted=FMath::Clamp(Driver->Heat().Stars(),0,5);
         float row=106;
         if(wanted||pursuing){
@@ -3381,6 +3440,58 @@ void ANRHUD::DrawHUD()
             D.label(Busted?TEXT("busted"):TEXT("wasted"),W*.5f,H*.48f,68,White,.5f,W*.9f,true,true);
             D.label(FString::Printf(TEXT("手持ち現金 %s を失いました（銀行・自宅金庫・不動産は保護）"),*NREconomy::FormatYen(Ec.LastLostCash)),W*.5f,H*.56f,16,Gold,.5f,W*.85f,false,true);
         }
+        // Image 4 style contextual floating [F] interact pill
+        {
+            const auto& CS=NRCompanion::Get();
+            if(CS.bHasInteractPrompt&&!bEquipmentOpen&&PC){
+                FVector2D Pt;
+                if(PC->ProjectWorldLocationToScreen(CS.InteractWorldPos,Pt,true)){
+                    const float sx=FMath::Clamp(float(Pt.X)*W/Canvas->SizeX,80.f,W-180.f);
+                    const float sy=FMath::Clamp(float(Pt.Y)*H/Canvas->SizeY,60.f,H-90.f);
+                    D.card(sx-22.f,sy-16.f,196.f,32.f,16.f,Tone(.03f,.05f,.09f,.88f),Tone(1.f,1.f,1.f,.75f),true);
+                    D.pill(TEXT("F"),sx-4.f,sy,20.f,Tone(.96f,.78f,.30f,1.f),Tone(.08f,.09f,.12f,1.f),.5f,7.f,true);
+                    D.label(CS.InteractLabel,sx+16.f,sy,12,White,0.f,148.f,false,true);
+                }
+            }
+        }
+        // Bottom-left companion mini-wheel (Image 2, strictly ONLY when a Story MOD is loaded!)
+        if(C&&NRCompanion::Enabled()&&!bEquipmentOpen){
+            const auto& CS=NRCompanion::Get();
+            const auto* ActivePal=NRCompanion::SummonedCompanion();
+            const float BX=20.f,BY=H-122.f;
+            D.card(BX,BY,218.f,56.f,12.f,Obsidian,CS.bSummoned?Tone(Aqua.R,Aqua.G,Aqua.B,.85f):Border,true);
+            D.disk(BX+28.f,BY+28.f,18.f,CS.bSummoned?Tone(Aqua.R,Aqua.G,Aqua.B,.28f):Tone(1.f,1.f,1.f,.08f),24);
+            D.label(TEXT("E"),BX+28.f,BY+28.f,13,CS.bSummoned?Aqua:White,.5f,24.f,false,true);
+            D.label(ActivePal?ActivePal->Name:TEXT("お供未編成"),BX+54.f,BY+20.f,13,White,0.f,152.f,false,true);
+            D.label(ActivePal?FString::Printf(TEXT("Lv.%d  %s  [F1] ボックス"),ActivePal->Level,CS.bSummoned?TEXT("召喚中"):TEXT("待機")):TEXT("[F1] ボックス / [Q] 捕獲"),BX+54.f,BY+39.f,10,CS.bSummoned?Aqua:Muted,0.f,156.f,false,false);
+            // Genshin-style compact 4-character switcher strip (right edge)
+            if(const auto* SMod=NRStoryMod::ActiveMod()){
+                for(int32 ChIdx=0;ChIdx<4&&ChIdx<SMod->Characters.Num();++ChIdx){
+                    const bool Act=(CS.ActiveCharSlot==ChIdx);
+                    const float CX=W-176.f,CY=146.f+ChIdx*38.f;
+                    D.card(CX,CY,156.f,32.f,9.f,Obsidian,Act?Tone(Gold.R,Gold.G,Gold.B,.95f):Border,Act);
+                    D.pill(FString::Printf(TEXT("%d"),ChIdx+1),CX+18.f,CY+16.f,18.f,Act?Tone(Gold.R,Gold.G,Gold.B,.9f):Tone(1,1,1,.14f),Act?Tone(.08f,.09f,.12f,1.f):White,.5f,6.f,true);
+                    D.label(SMod->Characters[ChIdx].Name,CX+34.f,CY+16.f,11,Act?Gold:White,0.f,114.f,false,Act);
+                }
+            }
+        }
+        // Bottom-right Mouse-Wheel Hotbar & Capture Sphere widget (Image 2 style; MiniMap kept!)
+        if(C&&!bEquipmentOpen){
+            const auto& CS=NRCompanion::Get();
+            const auto& Item=NRCompanion::kHotbar[FMath::Clamp(CS.HotbarIndex,0,NRCompanion::kHotbarCount-1)];
+            const float HW=NRCompanion::Enabled()?258.f:158.f;
+            const float HX=W-HW-20.f,HY=H-84.f;
+            D.card(HX,HY,HW,62.f,11.f,Obsidian,BorderBright,true);
+            if(NRCompanion::Enabled()){
+                D.card(HX+8.f,HY+8.f,92.f,46.f,8.f,Tone(.06f,.10f,.18f,.95f),Tone(Aqua.R,Aqua.G,Aqua.B,.55f),false);
+                D.label(TEXT("Q スフィア"),HX+54.f,HY+20.f,9,Aqua,.5f,84.f,false,true);
+                D.label(FString::Printf(TEXT("%02d"),CS.Spheres),HX+54.f,HY+40.f,19,White,.5f,84.f,true,true);
+            }
+            const float TX=HX+(NRCompanion::Enabled()?108.f:8.f);
+            D.card(TX,HY+8.f,142.f,46.f,8.f,Tone(.08f,.11f,.18f,.95f),Tone(Gold.R,Gold.G,Gold.B,.65f),false);
+            D.label(FString::Printf(TEXT("ホイール [%d/%d] %s"),CS.HotbarIndex+1,NRCompanion::kHotbarCount,Item.Tag),TX+71.f,HY+20.f,9,Gold,.5f,134.f,false,true);
+            D.label(Item.Name,TX+71.f,HY+39.f,14,White,.5f,134.f,false,true);
+        }
         DrawSourceNotes(GM,P);
     }
     if(!C){
@@ -3388,53 +3499,18 @@ void ANRHUD::DrawHUD()
         const float Kmh=float(P->GetVelocity().Size()*.036);
         const float SpeedRatio=FMath::Clamp(Kmh/220.f,0.f,1.f);
         float speedY=H-(racing?192.f:84.f);
+        if(InCab)NRSeatHUD::Draw(D,Cab,speedY);
+        else{
         D.card(W-212,speedY-28,192,84,10.f,Obsidian,Border,true);
         D.rrect(W-198,speedY+24,164,5,2.5f,Tone(1.f,1.f,1.f,.12f),3);
         if(SpeedRatio>.01f)D.hgrad(W-198,speedY+24,164*SpeedRatio,5,Aqua,SpeedRatio>.72f?Rose:Gold);
         D.label(FString::Printf(TEXT("%03.0f"),Kmh),W-78,speedY-2,36,White,1.f,112,true,true);
         D.label(TEXT("KM/H"),W-30,speedY+4,12,Aqua,1.f,0.f,false,true);
-        auto* RoadCar=Cast<ANRPlayerRoadPawn>(P);
-        if(RoadCar&&PC&&PC->DriverEyes()&&!racing){
-            // First-person linked analog/digital instrument cluster (Slate vector + SDF).
-            const float CX=W*.5f,CY=H-92.f,R=62.f;
-            const float RPM=RoadCar->EstimatedRpm();
-            const float SpeedFrac=FMath::Clamp(Kmh/220.f,0.f,1.f);
-            const float RpmFrac=FMath::Clamp(RPM/7000.f,0.f,1.f);
-            D.card(CX-172.f,CY-72.f,344.f,138.f,14.f,Obsidian,BorderBright,true);
-            // Left dial: Speedometer
-            const float SX=CX-82.f,RX=CX+82.f;
-            D.disk(SX,CY,R,Tone(.012f,.016f,.028f,.95f),48);
-            D.ring(SX,CY,R,BorderBright,1.5f,64);
-            D.arcRing(SX,CY,R-6.f,R-2.f,-2.35f,-2.35f+4.70f*SpeedFrac,SpeedFrac>.75f?Danger:Aqua,32);
-            const float SAng=-2.35f+4.70f*SpeedFrac;
-            D.line(SX,CY,SX+FMath::Sin(SAng)*(R-12.f),CY-FMath::Cos(SAng)*(R-12.f),Danger,2.4f);
-            D.disk(SX,CY,4.5f,White,16);
-            D.label(FString::Printf(TEXT("%.0f"),Kmh),SX,CY+22.f,22,White,.5f,70,true,true);
-            D.label(TEXT("KM/H"),SX,CY+40.f,10,Aqua,.5f,50,false,true);
-            // Right dial: Tachometer
-            D.disk(RX,CY,R,Tone(.012f,.016f,.028f,.95f),48);
-            D.ring(RX,CY,R,BorderBright,1.5f,64);
-            D.arcRing(RX,CY,R-6.f,R-2.f,-2.35f,-2.35f+4.70f*RpmFrac,RpmFrac>.80f?Danger:Gold,32);
-            const float RAng=-2.35f+4.70f*RpmFrac;
-            D.line(RX,CY,RX+FMath::Sin(RAng)*(R-12.f),CY-FMath::Cos(RAng)*(R-12.f),Gold,2.2f);
-            D.disk(RX,CY,4.5f,White,16);
-            D.label(FString::Printf(TEXT("%.1f"),RPM*0.001f),RX,CY+22.f,20,White,.5f,60,true,true);
-            D.label(TEXT("×1000 RPM"),RX,CY+40.f,9,Gold,.5f,64,false,true);
-            // Center status pills: Gear / Lights / Wipers / Door
-            const TCHAR* Gear=RoadCar->IsReversing()?TEXT("R"):Kmh<1.f?TEXT("P"):TEXT("D");
-            D.pill(Gear,CX,CY-28.f,24.f,RoadCar->IsReversing()?Tone(Danger.R,Danger.G,Danger.B,.28f):Tone(Aqua.R,Aqua.G,Aqua.B,.22f),White,.5f,12.f,true);
-            const int32 LM=RoadCar->LightingMode();
-            const TCHAR* LStr=LM==0?TEXT("L:OFF"):LM==1?TEXT("L:LOW"):LM==2?TEXT("L:HIGH"):TEXT("L:AUTO");
-            D.pill(LStr,CX,CY+2.f,18.f,Tone(Gold.R,Gold.G,Gold.B,.18f),Gold,.5f,8.f,true);
-            const int32 WM=RoadCar->WiperSetting();
-            const TCHAR* WStr=WM==0?TEXT("U:WIPER OFF"):WM==1?TEXT("U:LOW"):TEXT("U:HIGH");
-            D.pill(WStr,CX,CY+26.f,18.f,WM>0?Tone(Aqua.R,Aqua.G,Aqua.B,.22f):Tone(1.f,1.f,1.f,.08f),WM>0?Aqua:Muted,.5f,8.f,true);
-            if(RoadCar->IsDoorOpen())D.pill(TEXT("DOOR OPEN"),CX,CY+50.f,17.f,Tone(Danger.R,Danger.G,Danger.B,.26f),Danger,.5f,8.f,true);
         }
         auto* Craft=Cast<ANRTransportPawn>(P);
         const FString RoadState=PC?PC->RoadDrivingStatus():FString();
         D.label(Craft?Craft->Status():Race.running?TEXT("F10  中止"):Race.finished?TEXT("F10  再挑戦"):
-            !RoadState.IsEmpty()?RoadState:RoutePoints.Num()>1&&ActiveParkingVisit.Path.IsEmpty()?TEXT("F10  タイムトライアル"):TEXT("E  降車"),W-30,speedY+42,12,Muted,1.f,172,false,true);
+            !RoadState.IsEmpty()?RoadState:RoutePoints.Num()>1&&ActiveParkingVisit.Path.IsEmpty()?TEXT("F10  タイムトライアル"):TEXT("F  降車"),W-30,speedY+42,12,Muted,1.f,172,false,true);
     }
     if(racing){
         const bool rival=GM&&GM->RoadActions().HasRacer();
@@ -3502,7 +3578,7 @@ void ANRHUD::DrawHUD()
         D.card(PX+12.f,PY+336.f,PW-24.f,44.f,8.f,Tone(.06f,.085f,.14f,.95f),Tone(Rose.R,Rose.G,Rose.B,.40f),false);
         D.label(TEXT("LIVE 街フィード"),PX+22.f,PY+349.f,9,Rose,0.f,160,false,true);
         D.label(News,PX+22.f,PY+367.f,11,White,0.f,205,false,false);
-        D.label(TEXT("[Z] スマホを閉じる"),PX+PW*.5f,PY+PH-13.f,10,Muted,.5f,180,false,true);
+        D.label(TEXT("[F1] お供/編成  •  [F3] ストーリー/MOD"),PX+PW*.5f,PY+PH-13.f,10,Muted,.5f,232,false,true);
     }
     if(bEquipmentOpen&&C)DrawLoadout(C);
 }
@@ -3654,6 +3730,8 @@ bool ANRGameMode::LoadTerrain(const TSharedPtr<FJsonObject>& Root){
 #include "NRViaduct.inl"
 #include "NRDeckBuildingClearance.inl"
 #include "NRTerrainSkin.inl"
+#include "NRHydroCache.inl"
+#include "NRWaterBuild.inl"
 #include "NRTerrainBake.inl"
 #include "NRRoadGradeSource.inl"
 FVector ANRGameMode::TerrainVertex(int32 X,int32 Y) const {
@@ -5857,59 +5935,7 @@ void ANRHUD::DrawGlobe(){
 void ANRHUD::ToggleTimeTrial(){if(Race.running){Race.Cancel();RacePawn.Reset();if(auto* GM=GetWorld()->GetAuthGameMode<ANRGameMode>())GM->RoadActions().CancelRace();return;}auto* P=GetOwningPawn();if(bMapOpen||bEquipmentOpen||!P||!ActiveParkingVisit.Path.IsEmpty()||Cast<ANRCharacter>(P)||Cast<ANRTransportPawn>(P)||RoutePoints.Num()<2)return;if(auto* GM=GetWorld()->GetAuthGameMode<ANRGameMode>()){if(!GM->RoadActions().StartRace(GM,RoutePoints,P))if(auto* PC=GetOwningPlayerController())PC->ClientMessage(TEXT("ライバル不在のためソロタイムトライアルで開始します"));}Race.Start(RoutePoints.Num());RacePawn=P;RaceLast=FPlatformTime::Seconds();}
 
 #include "NRSurfaceQuery.inl"
-void ANRGameMode::UpdateWaterVisual(){
-    if(bEarthPreview||!HasTerrain()||CenterX<0||TileWidth<1||FPlatformTime::Seconds()<WaterVisualNext)return;
-    const double Now=FPlatformTime::Seconds(),Half=RegionSize*50./TileWidth;
-    const auto* PC=GetWorld()->GetFirstPlayerController();
-    const FVector Pos=PC&&PC->GetPawn()?PC->GetPawn()->GetActorLocation():StartPosition;
-    const FVector2D Velocity=DriveStreamVelocity();
-    TArray<NRWaterStream::Rank,TInlineAllocator<25>> Queue;
-    for (int32 Section=0;Section<TileWidth*TileWidth;++Section) {
-        if (WaterVisualDone.Contains(Section)||!TerrainTiles.Contains(Section)) continue;
-        const auto Center=TileCenter(Section);
-        Queue.Add(NRWaterStream::rank(Pos.X,Pos.Y,Velocity.X,Velocity.Y,Center.X,Center.Y,Half,Section));
-    }
-    Queue.Sort(NRWaterStream::first);
-    WaterVisualNext=Now+1.;
-    // The worker publishes per-tile outputs atomically. An unrelated download
-    // must not stall already validated cached tiles at the driver's shoreline.
-    for(const auto& Entry:Queue){const int32 Section=Entry.section;
-        const int32 TX=(CenterX+Section%TileWidth-TileWidth/2+16384)%16384,TY=CenterY+Section/TileWidth-TileWidth/2;
-        const FString File=FPaths::Combine(WorldDir(),TEXT("water-visual-v1"),FString::Printf(TEXT("14-%d-%d.json"),TX,TY));
-        const int64 Size=IFileManager::Get().FileSize(*File);if(Size<=0||Size>4*1024*1024)continue;
-        FString Text,Quality;TSharedPtr<FJsonObject> Root;const TArray<TSharedPtr<FJsonValue>>* Strips=nullptr;const TSharedPtr<FJsonObject>* T=nullptr;double Schema=0,TileJsonX=0,TileJsonY=0;
-        if(!FFileHelper::LoadFileToString(Text,*File)||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)||!Root.IsValid()||!Root->TryGetNumberField(TEXT("schema"),Schema)||Schema!=1||!Root->TryGetStringField(TEXT("quality"),Quality)||Quality!=TEXT("polygon-mask-visual-only")||!Root->TryGetObjectField(TEXT("tile"),T)||!T||!(*T)->TryGetNumberField(TEXT("x"),TileJsonX)||!(*T)->TryGetNumberField(TEXT("y"),TileJsonY)||TileJsonX!=TX||TileJsonY!=TY||!Root->TryGetArrayField(TEXT("strips"),Strips)||Strips->Num()>16000)continue;
-        FNRMeshData Water;const FVector2D Center=TileCenter(Section);const double Span=RegionSize*100./TileWidth;
-        if(!RiverBedsApplied.Contains(Section)&&Root->HasField(TEXT("riverSections"))){
-            // Defer water publication until RoadFormation finishes collecting so river bed and water share one datum.
-            if(RoadFormation&&RoadFormation->bCollect)continue;
-            if(!TerrainBakePending(Section,!FarTerrain.Contains(Section)))RequestTerrainBake(Section,!FarTerrain.Contains(Section),true);
-        }
-        #include "NRRiverSections.inl"
-        for(const auto& Item:*Strips){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(!Item.IsValid()||!Item->TryGetArray(A)||A->Num()!=5)continue;double V[5];bool Valid=true;for(int32 I=0;I<5;++I)if(!(*A)[I]->TryGetNumber(V[I])||!FMath::IsFinite(V[I])){Valid=false;break;}if(!Valid||V[0]<0||V[1]<0||V[2]>1||V[3]>1||V[2]<=V[0]||V[3]<=V[1]||V[4]<0||V[4]>3)continue;
-            if(HasRiverSections&&V[4]==3.)continue;
-            const int32 Steps=FMath::Clamp(FMath::CeilToInt((V[2]-V[0])*Span/(V[4]==3.?750.:2400.)),1,128);
-            for(int32 J=0;J<Steps&&Water.V.Num()<64000;++J){double L=FMath::Lerp(V[0],V[2],double(J)/Steps),R=FMath::Lerp(V[0],V[2],double(J+1)/Steps);FVector P[4];int32 I=0;for(double YY:{V[1],V[3]})for(double XX:{L,R}){P[I]=FVector(Center.X+(.5-YY)*Span,Center.Y+(XX-.5)*Span,0);P[I].Z=GroundHeight(P[I].X,P[I].Y,true)+(V[4]==3.?3.2:12.);++I;}
-                // Ocean uses approximate mean sea level only with a compatible orthometric DEM. Other water is visual DEM drape, not a measured water height.
-                const bool Ocean=V[4]==1&&(TerrainDatum==TEXT("EGM2008")||TerrainDatum==TEXT("mean-sea-level")||(TerrainDatum==TEXT("JGD-orthometric")||TerrainDatum==TEXT("regional-orthometric-transition")));if(Ocean){const double Z=LocalElevation(0.);bool Clear=true;for(const auto& Q:P)if(Q.Z>Z+200.)Clear=false;if(!Clear)continue;for(auto& Q:P)Q.Z=FMath::Max(Q.Z,Z+12.);}
-                if(V[4]==2){const FVector Mid=(P[0]+P[3])*.5;double LakeZ=0,Depth=0;if(LakeReference(GeographicPosition(Mid),LakeZ,Depth)){const double Z=LocalElevation(LakeZ);bool Close=true;for(const auto& Q:P)if(FMath::Abs(Q.Z-Z)>300.)Close=false;if(Close)for(auto& Q:P)Q.Z=FMath::Max(Q.Z,Z+12.);}}
-                const int32 K=Water.V.Num();for(const auto& Q:P)Water.Vertex(Q,FVector::UpVector,FVector2D(Q.Y/1000.,Q.X/1000.),Ocean?FLinearColor(.009f,.052f,.146f,1):V[4]==3.?FLinearColor(.026f,.105f,.073f,1):FLinearColor(.012f,.088f,.114f,1),FVector::RightVector);Water.I.Append({K,K+2,K+1,K+1,K+2,K+3});}
-        }
-        FNRMeshData BedMesh;
-        // A coarse bathymetric preview only where the water polygon AND ETOPO ocean mask agree,
-        // with an identical vertical datum. Never use it to authorize boat navigation.
-        if(TerrainDatum==TEXT("EGM2008")){
-            TArray<FVector4> OceanRects;for(const auto& Item:*Strips){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;double B[5];if(!Item.IsValid()||!Item->TryGetArray(A)||A->Num()!=5)continue;bool Good=true;for(int I=0;I<5;++I)if(!(*A)[I]->TryGetNumber(B[I])||!FMath::IsFinite(B[I])){Good=false;break;}if(Good&&B[4]==1)OceanRects.Add(FVector4(B[0],B[1],B[2],B[3]));}auto InOcean=[&](double U,double V){for(const auto& R:OceanRects)if(U>=R.X&&U<=R.Z&&V>=R.Y&&V<=R.W)return true;return false;};
-            // Cell perimeter + centre checks avoid sparse coastal extrapolation. Small coarse grid only.
-            constexpr int32 N=6;for(int32 BedRow=0;BedRow<N;++BedRow)for(int32 BedCol=0;BedCol<N;++BedCol){FVector Corners[4];double Levels[4];bool Valid=true;int32 J=0;
-                for(double DY:{0.,.5,1.})for(double DX:{0.,.5,1.})if(!InOcean((BedCol+DX)/N,(BedRow+DY)/N))Valid=false;
-                if(!Valid)continue;for(double DY:{0.,1.})for(double DX:{0.,1.}){const double U=(BedCol+DX)/N,V=(BedRow+DY)/N;FVector P(Center.X+(.5-V)*Span,Center.Y+(U-.5)*Span,0);bool Ocean=false;double B=0;if(!WaterBed(GeographicPosition(P),B,&Ocean)||!Ocean){Valid=false;continue;}Levels[J]=B;P.Z=LocalElevation(B);Corners[J++]=P;}
-                if(!Valid||J!=4||!NRWaterMotion::BedCell(Levels[0],Levels[1],Levels[2],Levels[3],true,true))continue;int32 K=BedMesh.V.Num();for(const auto& P:Corners)BedMesh.Vertex(P,FVector::UpVector,FVector2D(P.Y/1000.,P.X/1000.),FLinearColor(.14f,.17f,.12f,1),FVector::RightVector);BedMesh.I.Append({K,K+2,K+1,K+1,K+2,K+3});
-            }
-        }
-        WaterVisualDone.Add(Section);WaterVisualNext=Now+.30;if(!Water.I.IsEmpty())if(auto* SurfaceMesh=MakeMesh(GetWorld())){SurfaceMesh->ComponentTags.Add(TEXT("NRWaterVisual"));SurfaceMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);Water.Section(SurfaceMesh,0,false);SurfaceMesh->SetCastShadow(false);PublishWater(SurfaceMesh,0);if(!BedMesh.I.IsEmpty()){BedMesh.Section(SurfaceMesh,1,false);if(SurfaceMaterial)SurfaceMesh->SetMaterial(1,SurfaceMaterial);}static TWeakObjectPtr<UMaterialInterface> CachedWaterMat;static bool bWaterMatTried=false;if(!bWaterMatTried){bWaterMatTried=true;CachedWaterMat=NamedMaterial(TEXT("M_Water"));}if(UMaterialInterface* Mat=CachedWaterMat.Get())SurfaceMesh->SetMaterial(0,Mat);else if(SurfaceMaterial)SurfaceMesh->SetMaterial(0,SurfaceMaterial);WaterVisualActors.Add(Section,SurfaceMesh->GetOwner());UE_LOG(LogTemp,Display,TEXT("NightRelay water visuals: section %d / %d triangles | tile %d %d / priority %d / metric %.2f / driver %.1f %.1f"),Section,Water.I.Num()/3,TX,TY,Entry.tier,Entry.metric,Pos.X,Pos.Y);}return;
-    }
-}
+#include "NRWaterPublication.inl"
 void ANRGameMode::PollWater(){
 #if PLATFORM_DESKTOP
     const double Now=FPlatformTime::Seconds();if(WaterWorker.IsValid()){if(FPlatformProcess::IsProcRunning(WaterWorker)&&Now-WaterStarted<65.)return;if(FPlatformProcess::IsProcRunning(WaterWorker))FPlatformProcess::TerminateProc(WaterWorker,true);FPlatformProcess::CloseProc(WaterWorker);WaterWorker=FProcHandle();}if(Now<WaterNext||IsMapBusy()||bEarthLanding||bEarthPreview)return;auto* PC=GetWorld()->GetFirstPlayerController();if(!PC||!PC->GetPawn())return;auto Geo=GeographicPosition(PC->GetPawn()->GetActorLocation());if(!FMath::IsFinite(Geo.X)||!FMath::IsFinite(Geo.Y)||FMath::Abs(Geo.X)>85||Geo.Y< -180||Geo.Y>=180)return;
@@ -5917,11 +5943,17 @@ void ANRGameMode::PollWater(){
 #endif
 }
 
-bool ANRGameMode::WaterBed(const FVector2D& Geo,double& Bed,bool* Ocean)const{if(Ocean)*Ocean=false;if(!FMath::IsFinite(Geo.X)||!FMath::IsFinite(Geo.Y)||FMath::Abs(Geo.X)>90||FMath::Abs(Geo.Y)>180)return false;const double L=FMath::Fmod(Geo.Y+360.,360.);const int32 Y=FMath::Clamp(FMath::FloorToInt((Geo.X+90.)*8.),0,1439),X=FMath::Clamp(FMath::FloorToInt(L*8.),0,2879);const FString Key=FString::Printf(TEXT("%d-%d"),Y,X);const double Now=FPlatformTime::Seconds();if(Key!=WaterGridKey||(WaterGrid.IsEmpty()&&Now>=WaterGridRetry)){WaterGridKey=Key;WaterGrid.Reset();WaterGridRetry=Now+5;const FString Path=FPaths::Combine(WorldDir(),TEXT("etopo-2022"),Key+TEXT(".json"));FString Text;TSharedPtr<FJsonObject> O;double Schema=0,GX=0,GY=0,N=0;FString Datum,Source;const TArray<TSharedPtr<FJsonValue>>* Values=nullptr;if(IFileManager::Get().FileSize(*Path)>0&&IFileManager::Get().FileSize(*Path)<65536&&FFileHelper::LoadFileToString(Text,*Path)&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O)&&O.IsValid()&&O->TryGetNumberField(TEXT("schema"),Schema)&&Schema==1&&O->TryGetNumberField(TEXT("x"),GX)&&GX==X&&O->TryGetNumberField(TEXT("y"),GY)&&GY==Y&&O->TryGetNumberField(TEXT("n"),N)&&N==30&&O->TryGetStringField(TEXT("datum"),Datum)&&Datum==TEXT("EGM2008")&&O->TryGetStringField(TEXT("source"),Source)&&Source==TEXT("NOAA NCEI ETOPO 2022 (DOI:10.25921/fd45-gt74)")&&O->TryGetArrayField(TEXT("bed"),Values)&&Values->Num()==900){for(const auto& V:*Values){double Z=0;if(!V.IsValid()||!V->TryGetNumber(Z)||!FMath::IsFinite(Z)||Z< -12000||Z>10000){WaterGrid.Reset();break;}WaterGrid.Add(Z);}}}if(WaterGrid.Num()!=900)return false;const int32 I=FMath::Clamp(FMath::FloorToInt((Geo.X+90.)*240.)-Y*30,0,29),J=FMath::Clamp(FMath::FloorToInt(L*240.)-X*30,0,29);Bed=WaterGrid[I*30+J];if(Ocean&&FMath::Abs(Geo.X)<=85){const auto M=Mercator(Geo.X,Geo.Y);const FString Mask=FString::Printf(TEXT("ocean-14-%d-%d"),FMath::Clamp(int32(M.X),0,16383),FMath::Clamp(int32(M.Y),0,16383));const FString MaskKey=Key+Mask;if(MaskKey!=OceanMaskKey||Now>=OceanMaskRetry){OceanMaskKey=MaskKey;OceanMaskRetry=Now+5.;OceanIndices.Reset();const FString Path=FPaths::Combine(WorldDir(),TEXT("etopo-2022"),Mask+TEXT(".json"));FString Text,Quality,Datum;TSharedPtr<FJsonObject> O;const TArray<TSharedPtr<FJsonValue>>* A=nullptr;double GX=0,GY=0,S=0,V=0;if(IFileManager::Get().FileSize(*Path)>0&&IFileManager::Get().FileSize(*Path)<16384&&FFileHelper::LoadFileToString(Text,*Path)&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O)&&O.IsValid()&&O->TryGetNumberField(TEXT("schema"),V)&&V==1&&O->TryGetNumberField(TEXT("x"),GX)&&GX==X&&O->TryGetNumberField(TEXT("y"),GY)&&GY==Y&&O->TryGetStringField(TEXT("quality"),Quality)&&Quality==TEXT("approximate-mean-ocean-reference")&&O->TryGetStringField(TEXT("datum"),Datum)&&Datum==TEXT("EGM2008")&&O->TryGetNumberField(TEXT("surfaceMeters"),S)&&S==0&&O->TryGetArrayField(TEXT("indices"),A)&&A->Num()<=900){for(const auto& P:*A){double N=0;if(!P.IsValid()||!P->TryGetNumber(N)||!FMath::IsFinite(N)||N<0||N>=900||N!=std::floor(N)){OceanIndices.Reset();break;}OceanIndices.Add(int32(N));}}}*Ocean=Bed<0&&OceanIndices.Contains(I*30+J);}return true;}
+bool ANRGameMode::WaterBed(const FVector2D& Geo,double& Bed,bool* Ocean)const{
+    if(!HydroCache)HydroCache=MakeShared<FHydroCache>(WorldDir());
+    return HydroCache->WaterBed(Geo,Bed,Ocean);
+}
 
 void ANRHUD::UpdateRace(ANRGameMode* GM,APawn* Pawn,float D){if(!Race.running)return;if(!GM||!Pawn||RacePawn.Get()!=Pawn||GM->IsMapBusy()||!GM->GroundGameplayReady()){Race.Cancel();if(GM)GM->RoadActions().CancelRace();return;}Race.Tick(FMath::Clamp(double(D),0.,.25));for(int32 N=0;N<16&&Race.running;++N){FVector Q;if(!RoutePoints.IsValidIndex(Race.next)||!GM->LocalPosition(RoutePoints[Race.next],Q)||!Race.Check(Race.next,FVector::Dist2D(Q,Pawn->GetActorLocation())/100.))break;}if(Race.finished)GM->AwardTrial();}
 
-bool ANRGameMode::LakeReference(const FVector2D& Geo,double& Surface,double& MeanDepth)const{if(!FMath::IsFinite(Geo.X)||!FMath::IsFinite(Geo.Y)||FMath::Abs(Geo.X)>85||FMath::Abs(Geo.Y)>180)return false;const double L=FMath::Fmod(Geo.Y+360.,360.);const int32 Y=FMath::Clamp(FMath::FloorToInt((Geo.X+90.)*8.),0,1439),X=FMath::Clamp(FMath::FloorToInt(L*8.),0,2879);const auto M=Mercator(Geo.X,Geo.Y);const FString Key=FString::Printf(TEXT("14-%d-%d-%d-%d"),FMath::Clamp(int32(M.X),0,16383),FMath::Clamp(int32(M.Y),0,16383),Y,X);const double Now=FPlatformTime::Seconds();if(Key!=LakeGridKey||Now>=LakeGridRetry){LakeGridKey=Key;LakeGridRetry=Now+10;LakeGrid.Reset();const FString Path=FPaths::Combine(WorldDir(),TEXT("hydrolakes-v1"),Key+TEXT(".json"));FString Text,Source,Quality;TSharedPtr<FJsonObject> O;const TArray<TSharedPtr<FJsonValue>>* Values=nullptr;double V=0,GX=0,GY=0;if(IFileManager::Get().FileSize(*Path)>0&&IFileManager::Get().FileSize(*Path)<65536&&FFileHelper::LoadFileToString(Text,*Path)&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),O)&&O.IsValid()&&O->TryGetNumberField(TEXT("schema"),V)&&V==1&&O->TryGetNumberField(TEXT("x"),GX)&&GX==X&&O->TryGetNumberField(TEXT("y"),GY)&&GY==Y&&O->TryGetStringField(TEXT("source"),Source)&&Source==TEXT("HydroLAKES v1.0 / Messager et al. 2016 / CC BY 4.0")&&O->TryGetStringField(TEXT("quality"),Quality)&&Quality==TEXT("lake-wide-reference-not-local-sounding")&&O->TryGetArrayField(TEXT("values"),Values)&&Values->Num()<=900){for(const auto& Val:*Values){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;double I=0,S=0,D=0,Id=0;if(!Val.IsValid()||!Val->TryGetArray(A)||A->Num()!=4||!(*A)[0].IsValid()||!(*A)[1].IsValid()||!(*A)[2].IsValid()||!(*A)[3].IsValid()||!(*A)[0]->TryGetNumber(I)||!(*A)[1]->TryGetNumber(S)||!(*A)[2]->TryGetNumber(D)||!(*A)[3]->TryGetNumber(Id)||!FMath::IsFinite(I)||I<0||I>=900||I!=std::floor(I)||!FMath::IsFinite(S)||S< -600||S>6000||!FMath::IsFinite(D)||D<=0||D>2000||!FMath::IsFinite(Id)||Id<1||LakeGrid.Contains(int32(I))){LakeGrid.Reset();break;}LakeGrid.Add(int32(I),FVector2D(S,D));}}}const int32 I=FMath::Clamp(FMath::FloorToInt((Geo.X+90.)*240.)-Y*30,0,29),J=FMath::Clamp(FMath::FloorToInt(L*240.)-X*30,0,29);if(const auto* Value=LakeGrid.Find(I*30+J)){Surface=Value->X;MeanDepth=Value->Y;return true;}return false;}
+bool ANRGameMode::LakeReference(const FVector2D& Geo,double& Surface,double& MeanDepth)const{
+    if(!HydroCache)HydroCache=MakeShared<FHydroCache>(WorldDir());
+    return HydroCache->LakeReference(Geo,Surface,MeanDepth);
+}
 
 // Runtime geographic synthesis. This pass never modifies the provider's mesh,
 // never extracts Google data and never installs visual-only meshes as collision.
@@ -6925,7 +6957,7 @@ void ANRGameMode::BuildCompositeBatch(FIntPoint Key,FCompositePatch& Patch,APawn
             PhotoHouse.Composite=true;PhotoHouse.HasPhoto=true;
             PhotoHouse.Slates=RoofColor;
             PhotoHouse.Paint=WallTint.valid?FLinearColor::FromSRGBColor(FColor(WallTint.r,WallTint.g,WallTint.b)):RoofColor;
-            PhotoHouse.Japan=CenterLat>=24.&&CenterLat<=46.&&CenterLon>=123.&&CenterLon<=146.;
+            PhotoHouse.Japan=NRReality::JapanRegion(CenterLat,CenterLon);
             PhotoHouse.Protected.Init(1,Bases.Num());
             for(const auto& Upper:Tops)PhotoHouse.Cornice.Add(Upper.Z);
         }

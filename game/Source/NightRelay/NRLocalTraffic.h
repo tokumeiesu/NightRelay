@@ -40,19 +40,6 @@ class FNRLocalTraffic {
         return W->LineTraceSingleByChannel(H,P+FVector(0,0,Window),P-FVector(0,0,Window),ECC_Visibility,Q)&&
              H.ImpactNormal.Z>=.79;
     }
-    // A parked kinematic NPC also needs a live floor after a stream swap.
-    // Roofs, another car, rails and a disabled draft cannot carry a lane.
-    static bool RunningFace(const FHitResult& Hit){
-        const auto* Mesh=Hit.GetComponent();
-        if(!Mesh||!Mesh->IsVisible()||Mesh->ComponentHasTag(TEXT("NRRoadDraft")))return false;
-        if(Mesh->GetCollisionObjectType()!=ECC_WorldStatic&&
-           (Mesh->GetCollisionObjectType()==ECC_Vehicle||Mesh->GetCollisionObjectType()==ECC_Pawn))return false;
-        if(Mesh->ComponentHasTag(TEXT("NRRoadDeck")))
-            return Mesh->ComponentHasTag(TEXT("NRPhysicalPavement"))||Mesh->ComponentHasTag(TEXT("NRMappedBore"))||
-                   Mesh->ComponentHasTag(TEXT("NRPortalBridge"))||Mesh->ComponentHasTag(TEXT("NRBoreJunction"));
-        return Mesh->ComponentHasTag(TEXT("NRGroundPaving"))||Mesh->ComponentHasTag(TEXT("NRDriveTerrain"))||
-               Mesh->ComponentHasTag(TEXT("NRGroundTerrain"))||Mesh->ComponentHasTag(TEXT("NRTerrain"));
-    }
     static FVector AsPosition(const NRTrafficMath::LaneSample& At,double Z){return FVector(At.Position.X*100.,At.Position.Y*100.,Z);}
     static FQuat AsRotation(const NRTrafficMath::LaneSample& At){return FVector(At.Direction.X,At.Direction.Y,0.).ToOrientationQuat();}
     static FQuat RoadAngle(const NRTrafficMath::LaneSample& At,const FVector& Normal){
@@ -119,12 +106,12 @@ class FNRLocalTraffic {
             const double Cruise=A.Link.Floors.Cruise(A.Along*100.,A.Limit);
             const double LookS=FMath::Min(A.End,A.Along+FMath::Clamp(4.+.68*A.Speed+A.Speed*A.Speed/4.15,8.,80.));
             const bool Samples=NRTrafficMath::At(A.Path.GetData(),A.Path.Num(),A.Along,First)&&NRTrafficMath::At(A.Path.GetData(),A.Path.Num(),LookS,Look);
-            FCollisionQueryParams Q(SCENE_QUERY_STAT(NRLocalTraffic),true,Car);
+            FCollisionQueryParams Q(SCENE_QUERY_STAT(NRLocalTraffic),true,Car);Q.bReturnFaceIndex=true;
             FHitResult H;bool Open=Samples;double Prev=Here.Z-HalfHeight;
             if(Samples){
                 const auto Facing=FVector(First.Direction.X,First.Direction.Y,0.);
                 const int32 Grade=A.Link.Floors.Required(A.Along*100.);
-                if(!Ground(W,Here,Prev,114.,Q,H)||!RunningFace(H)||!Decks.Supports(H,Facing,Grade)){
+                if(!Ground(W,Here,Prev,114.,Q,H)||!Decks.Supports(H,Facing,Grade)){
                     Car->Destroy();Agents.RemoveAtSwap(I);continue;
                 }
                 if(FMath::Abs(H.ImpactPoint.Z-Prev)>2.){
@@ -139,7 +126,7 @@ class FNRLocalTraffic {
             double PreviousYaw=Samples?AsRotation(First).Rotator().Yaw:0.;
             for(double S=A.Along;Open&&S<LookS-1e-6;){
                 const double Next=FMath::Min(LookS,S+(S-A.Along<4.?.95:S-A.Along<16.?1.5:2.6));NRTrafficMath::LaneSample At;
-                Open=NRTrafficMath::At(A.Path.GetData(),A.Path.Num(),Next,At)&&Ground(W,AsPosition(At,0.),Prev,180.,Q,H)&&RunningFace(H)&&
+                Open=NRTrafficMath::At(A.Path.GetData(),A.Path.Num(),Next,At)&&Ground(W,AsPosition(At,0.),Prev,180.,Q,H)&&
                     Decks.Supports(H,FVector(At.Direction.X,At.Direction.Y,0.),A.Link.Floors.Required(Next*100.))&&
                     NRTrafficMath::GroundStep(H.ImpactNormal.Z,H.ImpactPoint.Z-Prev,(Next-S)*100.);
                 if(Open){
@@ -176,7 +163,7 @@ class FNRLocalTraffic {
             double Speed=A.Speed;const double Progress=NRTrafficMath::Advance(Speed,Gap,Target,Dt);
             NRTrafficMath::LaneSample At;
             if(Progress>0.&&NRTrafficMath::At(A.Path.GetData(),A.Path.Num(),A.Along+Progress,At)&&
-                Ground(W,AsPosition(At,0.),Here.Z-HalfHeight,180.,Q,H)&&RunningFace(H)&&
+                Ground(W,AsPosition(At,0.),Here.Z-HalfHeight,180.,Q,H)&&
                 Decks.Supports(H,FVector(At.Direction.X,At.Direction.Y,0.),A.Link.Floors.Required((A.Along+Progress)*100.))&&
                 NRTrafficMath::GroundStep(H.ImpactNormal.Z,H.ImpactPoint.Z-(Here.Z-HalfHeight),Progress*100.)){
                 const FVector To=AsPosition(At,H.ImpactPoint.Z+HalfHeight);
@@ -253,11 +240,11 @@ public:
         }
         Options.Sort([](const FOption& A,const FOption& B){return A.Range<B.Range;});
         for(int32 I=0;I<FMath::Min(Options.Num(),24);++I){
-            auto& O=Options[I];FHitResult H;FCollisionQueryParams Q(SCENE_QUERY_STAT(NRLocalTrafficSpawn),true);
+            auto& O=Options[I];FHitResult H;FCollisionQueryParams Q(SCENE_QUERY_STAT(NRLocalTrafficSpawn),true);Q.bReturnFaceIndex=true;
             NRTrafficMath::LaneSample At;double Prev=Here.Z-80.;FVector Origin,From;FQuat Rotation;bool Open=true;
             for(int K=0;K<=5;++K){
                 Open=NRTrafficMath::At(O.Shape.GetData(),O.Shape.Num(),O.Along+K*1.,At)&&
-                    (K?Ground(W,AsPosition(At,0.),Prev,180.,Q,H):FNRLaneSupport::SpawnFloor(W,H,AsPosition(At,Prev),2250.,Q))&&
+                    (K?Ground(W,AsPosition(At,0.),Prev,180.,Q,H):FNRLaneSupport::SpawnFloor(W,H,AsPosition(At,Prev),2250.,Q,&Decks))&&Decks.AtGrade(H)&&
                     (!K||NRTrafficMath::GroundStep(H.ImpactNormal.Z,H.ImpactPoint.Z-Prev,100.));
                 if(!Open)break;
                 Prev=H.ImpactPoint.Z;const FVector To=AsPosition(At,Prev+HalfHeight);const auto Angle=RoadAngle(At,H.ImpactNormal);

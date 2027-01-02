@@ -10,9 +10,51 @@ FVector ANRCharacter::HeadViewOffset()const{
     return FVector(9.,.73*StepBob*FMath::Sin(HumanPhase),Z+StepBob*1.1*FMath::Cos(2.*HumanPhase)+
         (bSwimming?1.1*FMath::Cos(2.*Stroke):.22*FMath::Sin(GetWorld()->GetTimeSeconds()*2.3)));
 }
+bool ANRCharacter::PassengerCamera(FMinimalViewInfo& Out){
+    const auto& L=RideLens;
+    auto* Coach=GetAttachParentActor();
+    if(!L.Ready||!Coach||!bTransitManaged||DrivingSeat||Inventory.health<=0.)return false;
+    const auto Frame=Coach->GetActorTransform();
+    const auto Here=GetActorLocation();
+    auto Look=GetControlRotation();
+    const double W=L.EyeWeight;
+    if(InFirstPerson()){
+        const double Gait=FMath::Clamp(StepVelocity.Size2D()/174.,0.,1.)*(1.-SeatBlend);
+        FVector Head=HeadViewOffset();
+        Head+=L.Lean*(1.6*SeatBlend);Head.X+=L.Duck*16.;Head.Y+=Gait*FMath::Sin(HumanPhase)*1.2;
+        Head.Z+=L.Footfall*1.8+Gait*FMath::Cos(HumanPhase*2.)*1.6;
+        FVector P=Frame.InverseTransformPosition(GetActorTransform().TransformPosition(Head));
+        if(FMath::Abs(P.Y)<L.Wall+23.)P.Z=FMath::Min(P.Z,269.);
+        // When passing the frame, keep even the tallest head inside the
+        // empty centre of the opening, leaving the grab poles visible.
+        if(FMath::Abs(FMath::Abs(P.Y)-L.Wall)<33.&&FMath::Abs(P.X-L.Door)<68.)
+            P.X=FMath::Clamp(P.X,L.Door-42.,L.Door+42.);
+        Out.Location=Frame.TransformPosition(P);
+        Look.Yaw+=W*L.FirstYaw;
+        Look.Pitch=FMath::Clamp(FRotator::NormalizeAxis(Look.Pitch)+W*L.FirstPitch,-78.,76.);
+        Look.Roll=L.FirstRoll*W+L.Lean.Y*.65*SeatBlend;
+        Out.Rotation=Look;Out.FOV=float(FMath::Lerp(double(Camera->FieldOfView),L.Fov,W));
+        return true;
+    }
+    if(W<=.001)return true;
+    const FVector Eye=Frame.TransformPosition(L.BoomPoint);
+    const FVector FocusPoint=Here+FVector(0,0,35.-41.*SeatBlend-L.Duck*17.)+GetActorForwardVector()*(14.+SeatBlend*28.);
+    FCollisionQueryParams Ray(SCENE_QUERY_STAT(NRPassengerBoom),false,this);
+    Ray.AddIgnoredActor(Coach);
+    FHitResult Obstruction;
+    auto Position=FMath::Lerp(Out.Location,Eye,W);
+    if(GetWorld()->SweepSingleByChannel(Obstruction,FocusPoint,Position,FQuat::Identity,ECC_Camera,
+        FCollisionShape::MakeSphere(6.f),Ray)&&!Obstruction.bStartPenetrating)
+        Position=Obstruction.Location+Obstruction.ImpactNormal*1.;
+    const auto Rotation=(FocusPoint-Position).Rotation();
+    Out.Location=Position;
+    Out.Rotation=FQuat::Slerp(Out.Rotation.Quaternion(),Rotation.Quaternion(),W).Rotator();
+    Out.FOV=float(FMath::Lerp(double(Out.FOV),78.-L.Rail*4.+SeatBlend*4.,W));
+    return true;
+}
 void ANRCharacter::CalcCamera(float D,FMinimalViewInfo& Out){
     Super::CalcCamera(D,Out);
-    if(!IsPlayerControlled())return;
+    if(!IsPlayerControlled()||PassengerCamera(Out))return;
     if(!InFirstPerson()){TrackCamera(D,Out);return;}
     Out.Location=GetActorTransform().TransformPosition(HeadViewOffset());
     Out.Rotation=GetControlRotation();

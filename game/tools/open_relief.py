@@ -146,13 +146,14 @@ def pointcloud(tile,path,opt):
                 if veg:tile.feature(geom,dict(natural='wood' if height>=3.5 else 'scrub'))
                 elif geom.area>=9.:tile.building(geom,f'las-{x}-{y}',{},height,1)
 def compose(tile):
+    from open_coverage import preference
     previous=getattr(tile,'prior_relief',None)
     if not tile.relief:return previous[2] if previous else None
     from rasterio.warp import reproject,Resampling
     order={'copernicus':0,'aw3d30':1,'srtm':2}
     def rank(e):
         (src,datum,res,sz),_=e
-        return SOURCES[src]['tier'],order.get(src,0),res
+        return preference(tile,'terrain',src),res,SOURCES[src]['tier'],order.get(src,0)
     entries=list(tile.relief)
     if previous:
         saved,mask,desc=previous

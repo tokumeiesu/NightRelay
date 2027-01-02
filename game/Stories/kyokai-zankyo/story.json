@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "modId": "kyokai-zankyo",
+  "title": "境界残響",
+  "version": "0.1.0",
+  "author": "NightRelay Team",
+  "license": "CC-BY-NC-SA-4.0 (story text)",
+  "description": "怪異対策局の4人パーティが裂けた境界で分断され、2人は行方不明、残留した相棒とは決裂。怪異と意思疎通し操る術を見つけた主人公が、会社を育てながら日本・世界へ仲間と真理を追う群像劇。",
+  "economyPolicy": "standard",
+  "recommendedRegions": ["jp-tokyo", "jp-osaka", "jp-fukuoka"],
+  "entryChapter": "act0_loss",
+  "entryDialogue": "d_act0_intro",
+  "startLat": 35.7061,
+  "startLon": 139.6658
+}

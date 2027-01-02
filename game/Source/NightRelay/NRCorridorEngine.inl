@@ -34,15 +34,7 @@ struct FNode {
     TArray<int32, TInlineAllocator<4>> Edges;
 };
 
-struct FRiverReach {
-    double North = 0.0;
-    double South = 0.0;
-    double LeftN = 0.0;
-    double RightN = 0.0;
-    double LeftS = 0.0;
-    double RightS = 0.0;
-    double WaterZ = 0.0;
-};
+using FRiverReach=NRFormation::FChannel;
 
 struct FChainSeg {
     int32 EdgeIdx = INDEX_NONE;
@@ -149,7 +141,7 @@ bool ANRGameMode::FCitySurvey::Solve(){
         Reaches.Reserve(Source->Channels.Num());
         for (const auto& Ch : Source->Channels) {
             if (!Ch.bHasWater) continue;
-            Reaches.Add({Ch.North, Ch.South, Ch.LeftN, Ch.RightN, Ch.LeftS, Ch.RightS, Ch.WaterZ});
+            Reaches.Add(Ch);
         }
     } else if (CenterX >= 0) {
         const double SpanCm = RegionSize * 100.0 / TileWidth;
@@ -166,7 +158,7 @@ bool ANRGameMode::FCitySurvey::Solve(){
                 !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Doc), WaterDoc) || !WaterDoc.IsValid() ||
                 !WaterDoc->TryGetArrayField(TEXT("riverSections"), Rows) || !Rows || Rows->Num() > 12500) continue;
             const FVector2D Mid = TileCenter(Sec);
-            // Collect reaches and compute stable local bank datum water level from raw DEM samples.
+            TArray<NRRiver::Section> TileRows;
             for (const auto& Token : *Rows) {
                 const TArray<TSharedPtr<FJsonValue>>* Vals = nullptr;
                 double F[6] = {};
@@ -175,20 +167,12 @@ bool ANRGameMode::FCitySurvey::Solve(){
                 for (int32 J = 0; J < 6; ++J) {
                     bOk &= (*Vals)[J].IsValid() && (*Vals)[J]->TryGetNumber(F[J]) && FMath::IsFinite(F[J]) && F[J] >= 0.0 && F[J] <= 1.0;
                 }
-                if (!bOk || F[1] <= F[0] || F[3] <= F[2] || F[5] <= F[4]) continue;
-                const double North = Mid.X + (0.5 - F[0]) * SpanCm;
-                const double South = Mid.X + (0.5 - F[1]) * SpanCm;
-                const double LeftN = Mid.Y + (F[2] - 0.5) * SpanCm;
-                const double RightN = Mid.Y + (F[3] - 0.5) * SpanCm;
-                const double LeftS = Mid.Y + (F[4] - 0.5) * SpanCm;
-                const double RightS = Mid.Y + (F[5] - 0.5) * SpanCm;
-                const double Z0 = SampleGround(FVector2D(North, (LeftN + RightN) * 0.5));
-                const double Z1 = SampleGround(FVector2D(South, (LeftS + RightS) * 0.5));
-                const double Bank0 = FMath::Min(SampleGround(FVector2D(North, LeftN - 400.0)), SampleGround(FVector2D(North, RightN + 400.0)));
-                const double Bank1 = FMath::Min(SampleGround(FVector2D(South, LeftS - 400.0)), SampleGround(FVector2D(South, RightS + 400.0)));
-                const double EstWater = FMath::Min(FMath::Min(Z0, Z1), FMath::Min(Bank0, Bank1) - 60.0);
-                Reaches.Add({North, South, LeftN, RightN, LeftS, RightS, EstWater});
+                const NRRiver::Section Row{F[0],F[1],F[2],F[3],F[4],F[5]};
+                if(bOk&&Row.valid())TileRows.Add(Row);
             }
+            FRiverReach::AddTile(Reaches,TileRows,Mid,SpanCm,[&](const FVector2D& P){
+                return Source&&Source->Grid>=2?Source->Height(P):RawLand(P);
+            });
         }
     }
 
@@ -220,7 +204,7 @@ bool ANRGameMode::FCitySurvey::Solve(){
             if (Pt.X > C.North || Pt.X < C.South) continue;
             const double V = FMath::Clamp((C.North - Pt.X) / FMath::Max(1.0, C.North - C.South), 0.0, 1.0);
             if (Pt.Y >= FMath::Lerp(C.LeftN, C.LeftS, V) && Pt.Y <= FMath::Lerp(C.RightN, C.RightS, V)) {
-                OutWaterZ = C.WaterZ;
+                OutWaterZ = C.At(Pt);
                 return true;
             }
         }
@@ -1243,7 +1227,9 @@ bool ANRGameMode::FCitySurvey::Solve(){
             const FVector Along3((St.Pos - Prev.Pos).GetSafeNormal(), 0.0);
             const FVector Right3(-Along3.Y, Along3.X, 0.0);
             const double Depth = C.bFoot ? 27.0 : 72.0;
-            const bool bSub = St.bNeedsSubstructure || Prev.bNeedsSubstructure;
+            const bool bSub = St.bNeedsSubstructure || Prev.bNeedsSubstructure ||
+                St.bOverWater || Prev.bOverWater || St.bMappedBridge || Prev.bMappedBridge ||
+                (C.DeckLayer && !St.bLanding && !Prev.bLanding);
             const bool bJunc = St.bAtJunction || Prev.bAtJunction;
 
             if (bSub)
@@ -1348,6 +1334,8 @@ bool ANRGameMode::FCitySurvey::Solve(){
         }
     }
     OpenEnds.Connect(CorridorGraph,Batch,FlushBatch);
+    FlushBatch();
+    bBuildingTrackwork=true;
     BakeEmbeddedTracks(Rails,CorridorGraph,Batch,FlushBatch);
     if(Cancelled.load())return false;
     FTrackGrade(CorridorGraph,SampleGround,SampleWater).Build(Batch,FlushBatch);

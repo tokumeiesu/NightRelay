@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "NRCharacter.h"
 #include "NRMovingPanel.h"
+#include "NRCoachLayout.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -55,7 +56,7 @@ class FNRTransitScene {
     static bool AttachUserTransitModel(AActor* A,const FString& ModeIn){
         const FString Mode=NormalizeTransitMode(ModeIn);
         const FString Key=Mode==TEXT("rail")?TEXT("Train"):Mode==TEXT("tram")?TEXT("Tram"):TEXT("CityBus");
-        const double TargetLen=Mode==TEXT("rail")?1800.:Mode==TEXT("tram")?1330.:1100.;
+        const double TargetLen=NRCoachLayout::Half(Mode).X*2.;
         struct FCachedPart { TArray<TWeakObjectPtr<UStaticMesh>> Static; TArray<TWeakObjectPtr<USkeletalMesh>> Skeletal; FBox Bounds; bool bAttempted=false; bool bValid=false; };
         static TMap<FString,FCachedPart> Cache;
         FCachedPart& Entry=Cache.FindOrAdd(Key);
@@ -113,25 +114,27 @@ class FNRTransitScene {
             C->SetCanEverAffectNavigation(false);
             C->SetupAttachment(Pivot);C->RegisterComponent();Parts.Add(C);
         }
-        const double Door=DoorX(Mode);
-        // Slice both vestibules through the outer shell and interior partitions.
-        // If CPU vertex data is absent, publish the hollow coach as one unit.
-        if(!NRPanel::Separate(Parts,A->GetRootComponent(),{
-            {FBox(FVector(Door-66.,-215.,76.),FVector(Door+66.,-31.,280.)),nullptr},
-            {FBox(FVector(Door-66.,31.,76.),FVector(Door+66.,215.,280.)),nullptr}})){
+        if(!CarveCabin(Parts,A,Mode)){
             for(auto* Part:Parts)Part->DestroyComponent();
             Pivot->DestroyComponent();return false;
         }
-        LineBus(A,TargetLen,Mode==TEXT("rail")?280.:250.,Mode==TEXT("rail")?352.:Mode==TEXT("tram")?329.:305.);
+        LineBus(A,Mode);
         A->Tags.AddUnique(TEXT("NRUserTransit"));
         return true;
     }
-    static double DoorX(const FString& Mode){return Mode==TEXT("bus")?408.:0.;}
-    static double DoorY(const FString& Mode){return Mode==TEXT("rail")?140.:125.;}
-    static FVector TransitHalfExtent(const FString& Mode){
-        if(Mode==TEXT("rail"))return FVector(900.,140.,176.);
-        if(Mode==TEXT("tram"))return FVector(665.,125.,164.5);
-        return FVector(550.,125.,152.5);
+    static double DoorX(const FString& Mode){return NRCoachLayout::Door(Mode);}
+    static double DoorY(const FString& Mode){return NRCoachLayout::Half(Mode).Y;}
+    static FVector TransitHalfExtent(const FString& Mode){return NRCoachLayout::Half(Mode);}
+    static bool CarveCabin(const TArray<UStaticMeshComponent*>& Parts,AActor* Coach,const FString& Mode){
+        const double X=DoorX(Mode),W=DoorY(Mode);
+        const double Seat=NRCoachLayout::SeatX(Mode);
+        // Remove the full transverse entry, the aisle and just the first
+        // seating bay. Preserve outer side walls, pillars, cabs and roof.
+        const double Edge=NRCoachLayout::Trim;
+        return NRPanel::Separate(Parts,Coach->GetRootComponent(),{
+            {FBox(FVector(X-Edge,-215.,76.),FVector(X+Edge,215.,280.)),nullptr},
+            {FBox(FVector(Seat-59.,-W+17.,77.),FVector(X-Edge+.15,W-17.,272.)),nullptr}
+        });
     }
     static void AttachTransitHull(AActor* A,const FString& Mode){
         if(!A||!A->GetRootComponent())return;
@@ -186,19 +189,26 @@ class FNRTransitScene {
         FString Asset;if(GConfig)GConfig->GetString(TEXT("NightRelay.Transit"),Mode==TEXT("rail")?TEXT("RailMesh"):Mode==TEXT("tram")?TEXT("TramMesh"):TEXT("BusMesh"),Asset,GGameIni);
         if(auto* Imported=Asset.IsEmpty()?nullptr:LoadObject<UStaticMesh>(nullptr,*Asset)){
             auto* Part=MeshPart(A,Imported,FVector::ZeroVector,FVector::OneVector);
-            const double X=DoorX(Mode);
-            if(NRPanel::Separate({Part},Root,{{FBox(FVector(X-66.,-215.,76.),FVector(X+66.,215.,280.)),nullptr}}))return A;
+            if(CarveCabin({Part},A,Mode)){LineBus(A,Mode);return A;}
             Part->DestroyComponent();
         }
         if(BuildCoach(A,Mode))return A;
         // Built-in schematic vehicles only; separate from observed world meshes.
-        const bool Rail=Mode==TEXT("rail");const double Length=Rail?1800.:1100.,Width=Rail?280.:250.,Roof=Rail?325.:295.,Door=DoorX(Mode);
+        const auto Dims=TransitHalfExtent(Mode);
+        const double Length=Dims.X*2.,Width=Dims.Y*2.,Roof=Dims.Z*2.-10.,Door=DoorX(Mode);
         // Keep the fallback cabin hollow, with the same doorway and floor as the generated model.
         MeshPart(A,Cube,FVector(0,0,65),FVector(Length/100.,Width/100.,.2));MeshPart(A,Cube,FVector(0,0,Roof),FVector(Length/100.,Width/100.,.2));
         for(double X:{-Length*.5+8,Length*.5-8})MeshPart(A,Cube,FVector(X,0,(Roof+65)*.5),FVector(.16,Width/100.,(Roof-65)/100.));
         for(double Side:{-1.,1.}){const double Y=Side*(Width*.5-5);for(int32 Segment=0;Segment<2;++Segment){const double L=Segment==0?-Length*.5:Door+65,SegmentRight=Segment==0?Door-65:Length*.5;MeshPart(A,Cube,FVector((L+SegmentRight)*.5,Y,112),FVector((SegmentRight-L)/100.,.1,.74));MeshPart(A,Cube,FVector((L+SegmentRight)*.5,Y,Roof-30),FVector((SegmentRight-L)/100.,.1,.4));}
             for(double X=-Length*.5+45;X<Length*.5-20;X+=125)if(FMath::Abs(X-Door)>80)MeshPart(A,Cube,FVector(X,Y,(Roof+65)*.5),FVector(.12,.1,(Roof-65)/100.));
-            for(double X=-Length*.5+100;X<Length*.5-80;X+=100)if(FMath::Abs(X-Door)>115){MeshPart(A,Cube,FVector(X,Y*.62,108),FVector(.48,.45,.1));MeshPart(A,Cube,FVector(X-21,Y*.62,136),FVector(.08,.45,.6));}}
+            const double Seat=NRCoachLayout::SeatX(Mode);
+            for(double X=Seat;X>-Length*.5+34.;X-=118.){
+                const double Row=Side*NRCoachLayout::SeatY;
+                MeshPart(A,Cube,FVector(X,Row,118),FVector(.46,.41,.1));
+                MeshPart(A,Cube,FVector(X-19.,Row,151.5),FVector(.08,.41,.57));
+            }
+            MeshPart(A,Cube,NRCoachLayout::Rail(Mode,Side,174.),FVector(.035,.035,1.94));
+        }
         if(auto* Wheel=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere")))for(double X:{-Length*.35,Length*.35})for(double Y:{-110.,110.})MeshPart(A,Wheel,FVector(X,Y,40),FVector(.75,.35,.75));return A;
     }
     #include "NRCoachAccess.inl"

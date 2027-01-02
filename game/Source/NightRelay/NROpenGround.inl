@@ -31,6 +31,7 @@ void ANRGameMode::ReceiveOpenGrid(const FJsonObject& Row,int32 Section,int32 Til
     OpenSurveys.Add(Section,MoveTemp(Grid));ReliefFocus.Remove(Section);
 }
 void ANRGameMode::CommitOpenHeights(int32 Section,UProceduralMeshComponent* Mesh){
+    CommitWater(Section,Mesh);
     if(auto* Next=NewOpenHeights.Find(Mesh))OpenHeights.Add(Section,MoveTemp(*Next));
     else OpenHeights.Remove(Section);
     NewOpenHeights.Remove(Mesh);

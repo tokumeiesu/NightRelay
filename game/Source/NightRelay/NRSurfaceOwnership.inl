@@ -10,7 +10,7 @@ inline double Level(const FVector& A,const FVector& B,const FVector& C,double De
           ((B.X-A.X)*(Q.y-A.Y)-(B.Y-A.Y)*(Q.x-A.X))*(C.Z-A.Z)/Det;
 }
 inline bool SameLayer(const FVector& A,const FVector& B,const FVector& C,double Det,const FFace& Old,
-                      const Triangle& Src,const Triangle& Mask,double Limit){
+                      const Triangle& Src,const Triangle& Mask,double Limit,Polygon* Band=nullptr){
     if(FMath::Min3(A.Z,B.Z,C.Z)>FMath::Max3(Old.A.Z,Old.B.Z,Old.C.Z)+Limit||
        FMath::Max3(A.Z,B.Z,C.Z)<FMath::Min3(Old.A.Z,Old.B.Z,Old.C.Z)-Limit||
        FMath::Abs(Det)<.02||FMath::Abs(Old.Det)<.02||!overlaps(Src,Mask))return false;
@@ -33,9 +33,36 @@ inline bool SameLayer(const FVector& A,const FVector& B,const FVector& C,double 
         Swap(Current,Next);
     }
     if(Current.Num()<3)return false;
-    for(const auto P:Current)
-        if(FMath::Abs(Level(A,B,C,Det,P)-Level(Old.A,Old.B,Old.C,Old.Det,P))>Limit)return false;
-    return true;
+    auto Delta=[&](NRPavementCut::Point P){
+        return Level(A,B,C,Det,P)-Level(Old.A,Old.B,Old.C,Old.Det,P);
+    };
+    double MinDz=Delta(Current[0]),MaxDz=MinDz;
+    for(const auto P:Current){
+        const double Dz=Delta(P);MinDz=FMath::Min(MinDz,Dz);MaxDz=FMath::Max(MaxDz,Dz);
+    }
+    if(MinDz>=-Limit&&MaxDz<=Limit)return true;
+    if(!Band)return false;
+    // Height difference between two grade planes is affine. Keep only the
+    // near-coplanar band, so a change of camber can never erase an overpass.
+    const double Near=FMath::Min(Limit,2.4);
+    if(MinDz>=Near||MaxDz<=-Near)return false;
+    for(const double Dir:{-1.,1.}){
+        auto P=Current.Last();double D=Near-Dir*Delta(P);Next.Reset();
+        for(const auto Q:Current){
+            const double E=Near-Dir*Delta(Q);
+            if((D<0.)!=(E<0.)){
+                const double T=D/(D-E);
+                Next.Add(NRPavementCut::Point{P.x+(Q.x-P.x)*T,P.y+(Q.y-P.y)*T});
+            }
+            if(E>=0.)Next.Add(Q);
+            P=Q;D=E;
+        }
+        Swap(Current,Next);
+        if(Current.Num()<3)return false;
+    }
+    for(const auto P:Current)append(*Band,P);
+    finish(*Band);
+    return Band->size()>=3&&FMath::Abs(twiceArea(*Band))>.04;
 }
 // Preserve complete texture/colour channels and winding on split faces.
 // Vertical kerbs, separate storeys, guard rails and the underface are not
@@ -61,11 +88,12 @@ inline void Resolve(FNRMeshData& M,FIndex& Index,double Tolerance,bool Record=tr
         Index.Visit(Lo,Hi,[&](const FFace& Old){
             if(Cut&&Remaining.empty())return;
             const Triangle Clip{{{Old.A.X,Old.A.Y},{Old.B.X,Old.B.Y},{Old.C.X,Old.C.Y}}};
-            if(!SameLayer(P,Q,R,Det,Old,Src,Clip,Tolerance))return;
+            Polygon Band;
+            if(!SameLayer(P,Q,R,Det,Old,Src,Clip,Tolerance,&Band))return;
             if(!Cut){Remaining.emplace_back(Src.begin(),Src.end());Cut=true;}
-            subtract(Remaining,Clip);
+            if(Band.empty())subtract(Remaining,Clip);else subtractShape(Remaining,Band);
         });
-        if(Record&&(!Cut||!Remaining.empty()))Index.Add(P,Q,R,FVector2D::ZeroVector,0.);
+        if(Record&&!Cut)Index.Add(P,Q,R,FVector2D::ZeroVector,0.);
         if(!Cut){Result.Append({A,B,C});continue;}
         for(const auto& Loop:Remaining){
             if(Loop.size()<3)continue;
@@ -83,7 +111,10 @@ inline void Resolve(FNRMeshData& M,FIndex& Index,double Tolerance,bool Record=tr
             }
             for(int32 I=Start+2;I<M.V.Num();++I){
                 const double Area=FVector::CrossProduct(M.V[I-1]-M.V[Start],M.V[I]-M.V[Start]).Z;
-                if(FMath::Abs(Area)>.04)Result.Append({Start,I-1,I});
+                if(FMath::Abs(Area)>.04){
+                    Result.Append({Start,I-1,I});
+                    if(Record)Index.Add(M.V[Start],M.V[I-1],M.V[I],FVector2D::ZeroVector,0.);
+                }
             }
         }
     }

@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "anchors": [
+    {
+      "id": "nakano_apt",
+      "label": "中野アパート（主人公の自宅）",
+      "kind": "safehouse",
+      "lat": 35.7061,
+      "lon": 139.6658,
+      "altOffsetM": 0.0,
+      "yawDeg": 0.0,
+      "radiusM": 45.0,
+      "event": "d_act0_intro",
+      "chapter": "act0_loss",
+      "repeatable": false
+    },
+    {
+      "id": "shinjuku_bureau",
+      "label": "新宿・怪異対策局 分室",
+      "kind": "bureau",
+      "lat": 35.6896,
+      "lon": 139.6917,
+      "altOffsetM": 0.0,
+      "yawDeg": 90.0,
+      "radiusM": 55.0,
+      "event": "d_act1_bureau",
+      "chapter": "act1_split",
+      "repeatable": false
+    },
+    {
+      "id": "jinbocho_books",
+      "label": "神保町・古書街（文献と共鳴術）",
+      "kind": "clue",
+      "lat": 35.6959,
+      "lon": 139.7576,
+      "altOffsetM": 0.0,
+      "yawDeg": 180.0,
+      "radiusM": 50.0,
+      "event": "d_act1_commune",
+      "chapter": "act1_split",
+      "repeatable": false
+    },
+    {
+      "id": "shibuya_rift",
+      "label": "渋谷・特異点波形観測地点",
+      "kind": "anomaly_zone",
+      "lat": 35.6595,
+      "lon": 139.7005,
+      "altOffsetM": 0.0,
+      "yawDeg": 0.0,
+      "radiusM": 60.0,
+      "event": "d_act1_kuze_split",
+      "chapter": "act1_split",
+      "repeatable": false
+    }
+  ]
+}

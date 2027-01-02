@@ -23,6 +23,8 @@ HOSTS={
  'de-region':('data.geobasis-bb.de',),'sg-open':('api-open.data.gov.sg',),
  'aw3d30':('data.earth.jaxa.jp','s3.ap-northeast-1.wasabisys.com'),
  'osm':('download.geofabrik.de',),
+ 'paris-bati':('opendata.paris.fr',),'ca-vancouver':('opendata.vancouver.ca',),
+ 'nyc-outline':('data.cityofnewyork.us',),
  'plateau':('api.plateauview.mlit.go.jp','assets.cms.plateau.reearth.io','assets.cms.plateauview.mlit.go.jp','tile.plateauview.mlit.go.jp','assets.plateauview.mlit.go.jp','www.geospatial.jp'),
  '3dbag':('api.3dbag.nl','archive.3dbag.nl'),'swissbuildings3d':('3d.geo.admin.ch','data.geo.admin.ch'),
  'swissalti3d':('data.geo.admin.ch',),'ign-topo':('data.geopf.fr',),'ign-lidar':('data.geopf.fr','storage.sbg.cloud.ovh.net'),
@@ -886,5 +888,7 @@ DRIVERS={fn.__name__:fn for fn in (plateau,bag,swiss3d,helsinki,berlin,munich,ha
     ign_lidar,swiss_dem,usgs,ea,elvis,linz,microsoft,open_buildings,copernicus,srtm,natural_earth)}
 DRIVERS['os']=zoomstack
 DRIVERS['geofabrik']=geofabrik
+from open_municipal import city_export,nyc_records
+DRIVERS.update(city_export=city_export,nyc_records=nyc_records)
 from open_extended import aw3d30,brandenburg,singapore
 DRIVERS.update(aw3d30=aw3d30,brandenburg=brandenburg,singapore=singapore)

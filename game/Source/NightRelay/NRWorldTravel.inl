@@ -18,7 +18,16 @@ ANRCharacter* ANRGameMode::ReleaseForWarp(){
     if(Retail){Retail->Leave();Retail->Machine.Reset();Retail->Next=0.;}
     CancelFurnishing();
     if(Life)Life->Inside=false;
-    if(BuildingVisitState){BuildingVisitState->Current.Reset();BuildingVisitState->Prompt.Reset();}
+    if(BuildingVisitState){
+        // A local warp retains nearby streaming actors. The lift may
+        // continue travelling, but it no longer carries the departing pawn.
+        for(const auto& Visit:BuildingVisitState->Near)if(Visit){
+            Visit->Inside=Visit->Lift.Occupied=false;
+            Visit->Lift.Due=Visit->RequestedUntil=Visit->ReturnHeld=Visit->Pushing=0.;
+            Visit->ReturnSent=false;Visit->Arrival.Reset();
+        }
+        BuildingVisitState->Current.Reset();BuildingVisitState->Prompt.Reset();
+    }
     ActionRoad.CancelRace();
     return Walker;
 }
@@ -38,7 +47,9 @@ FVector ANRGameMode::WarpLanding(ANRCharacter* Walker,FVector At)const{
             double Deck=0.;if(RoadFloorNear(Point,155.,Deck))Point.Z=Deck;
             FHitResult Hit;
             if(!GetWorld()->LineTraceSingleByChannel(Hit,Point+FVector(0,0,176.),Point-FVector(0,0,195.),ECC_Pawn,Params)||
-                Hit.bStartPenetrating||Hit.ImpactNormal.Z<.68)continue;
+                Hit.bStartPenetrating||Hit.ImpactNormal.Z<.68||Cast<APawn>(Hit.GetActor())||
+                !Hit.GetComponent()||Hit.GetComponent()->GetCollisionObjectType()==ECC_Vehicle||
+                (Hit.GetActor()&&Hit.GetActor()->ActorHasTag(TEXT("NRLift"))))continue;
             Point.Z=Hit.ImpactPoint.Z+H+6.;
             if(!GetWorld()->OverlapBlockingTestByChannel(Point,FQuat::Identity,ECC_Pawn,Body,Params))return Point;
         }

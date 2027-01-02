@@ -9,6 +9,11 @@ class ANRCharacter;
 class ANRTransportPawn;
 struct FNRDrivingView;
 struct FNRDriverEntry;
+struct FNRSeatReadout {
+    float Kmh=0.f,Revs=0.f,Opacity=1.f;
+    bool Live=false,Drive=false,Reverse=false,Open=false,Approach=false;
+    int32 Lamp=-1,Wiper=-1;
+};
 namespace NRPanel {struct FVehicleOverlay;}
 class USpringArmComponent;
 class UCameraComponent;
@@ -42,6 +47,7 @@ public:
     void OnLocalRegionChange();
     ANRCharacter* ReleaseForTravel();
     bool AtCarDoor()const{return Entry.IsValid();}
+    bool SeatReadout(FNRSeatReadout& Info)const;
     ANRCharacter* GameplayCharacter() const;
     bool IsDrivingRoadVehicle() const {return InVehicle();}
     FString RoadDrivingStatus() const;

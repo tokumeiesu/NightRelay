@@ -37,8 +37,9 @@ def acquire(tile,net,attempt):
     local=attempt(tile,lambda:net.json(query,limit=10<<20))
     ids=set();jobs=[];local_lods={};scheduled=set()
     for row in cities(local):
-        ident=str(row.get('cityCode','')).zfill(5)
-        if ident.isdigit() and len(ident)==5 and ident!='00000':ids.add(ident)
+        for code_key in ('wardCode','ward_code','cityCode','city_code'):
+            ident=str(row.get(code_key) or '').zfill(5)
+            if ident.isdigit() and len(ident)==5 and ident!='00000':ids.add(ident)
         files=row.get('files') or {};epoch=int(numeric(row.get('year'),0))
         for k,parts in files.items():
             if k not in ROLES or not isinstance(parts,list):continue
@@ -47,47 +48,68 @@ def acquire(tile,net,attempt):
                 url=rec.get('url') or ''
                 code=str(rec.get('code',''))
                 distance=min((d for c,d in codes.items() if code.startswith(c) or c.startswith(code)),default=.1)
-                lv=max([int(numeric(rec.get('maxLod'),0))]+[i for i in range(1,5) if numeric(rec.get('lod'+str(i)),0)>0])
+                lv=min(4,max([int(lod_number(rec.get('maxLod') or rec.get('maxLOD') or rec.get('lod')))]+[i for i in range(1,5) if numeric(rec.get('lod'+str(i)),0)>0]))
                 local_lods[k]=max(lv,local_lods.get(k,0))
                 size=int(numeric(rec.get('fileSize'),0))
                 if not url.startswith('https://') or size>min(net.ceiling,384<<20):continue
                 jobs.append((k,lv,epoch,distance,size,url,'gml',False))
+    def yes(value):
+        return value is True or str(value).strip().lower() in ('1','true','yes','あり')
     def index():
         cat=net.json(BASE+'plateau-datasets',limit=50<<20)
-        for row in cat.get('datasets',[]):
+        dataset=cat.get('datasets',[]) if isinstance(cat,dict) else cat
+        for row in dataset:
             if not isinstance(row,dict):continue
-            k=row.get('type_en','')
+            k=str(row.get('type_en') or '').lower().strip()
             if k not in ROLES:continue
             city=str(row.get('city_code') or '').zfill(5);ward=str(row.get('ward_code') or '').zfill(5)
             if city not in ids and ward not in ids:continue
-            typ=str(row.get('format','')).lower()
-            url=row.get('url') or row.get('composite_url') or ''
-            if not url.startswith('https://'):continue
-            lv=int(lod_number(row.get('lod'))) or local_lods.get(k,1)
+            typ=re.sub(r'[\s_-]+','',str(row.get('format') or '').lower())
+            main=row.get('composite_url')
+            raw=row.get('url')
+            # A catalogue maximum is not evidence of the LOD of another file.
+            # Exact-LOD URLs can provide the missing metadata for older rows.
+            lv=int(lod_number(row.get('lod')))
+            if not lv:
+                matched=re.search(r'(?:^|[-_/])lod([0-4])(?:\D|$)',str(main or raw or ''),re.I)
+                lv=int(matched[1]) if matched else 0
             epoch=int(numeric(row.get('year'),0))
-            # Indoor city tiles are a separate channel. They must not
-            # suppress the outside walls when the two overlap.
-            if row.get('interior') is True:k='indoors'
-            if typ=='3d tiles':jobs.append((k,lv,epoch,0.,0,url,'tiles',bool(row.get('texture'))))
-            elif typ=='mvt' and k not in ('indoors','bldg','dem') and '{z}' in url:
-                jobs.append((k,lv,epoch,0.,0,url,'mvt',False))
+            indoor=yes(row.get('interior')) or '-interior-' in str(main)
+            if indoor:
+                if k!='bldg':continue
+                k='indoors'
+            for link in dict.fromkeys(q for q in (main,raw) if isinstance(q,str) and q.startswith('https://')):
+                path=urlparse(link).path.lower()
+                if typ=='3dtiles' and path.endswith('.json'):
+                    jobs.append((k,lv,epoch,0. if link==main else .02,0,link,'tiles',yes(row.get('texture'))))
+                elif typ=='mvt' and k not in ('indoors','dem') and ('{z}' in link or path.endswith('.json')):
+                    jobs.append((k,lv,epoch,0. if link==main else .02,0,link,'mvt',False))
     if ids:attempt(tile,index)
+    # Exact LOD discovery runs even if the public mesh index returned only
+    # LOD1. A mixed maxlod response must never be labelled LOD4 as a whole.
+    # A prefecture index is small; the external tileset BV selects the ward.
+    prefectures=sorted({code[:2] for code in ids if 1<=int(code[:2])<=47}) or ['all']
     for k in ROLES:
         have={row[1] for row in jobs if row[0]==k and row[6]=='tiles'}
-        if ids and not any(row[0]==k for row in jobs) and k not in local_lods:continue
-        top_local=max(have) if have else 0
-        for lv in range(min(4,max([local_lods.get(k,0),*have]) or (4 if k=='bldg' else 3)),0,-1):
-            if lv in have:continue
-            if k=='bldg' and top_local>=lv:continue
-            if ids and k!='bldg' and (have or any(row[0]==k for row in jobs)):continue
-            url=f'{BASE}3dtiles/all-{k}-lod{lv}-latest/tileset.json'
-            jobs.append((k,lv,0,.3,0,url,'tiles',False))
-    # First usable row of each channel gets time before filling its holes.
-    # Always try municipal/local entries before nationwide all-*-latest fallbacks.
+        known=any(row[0]==k for row in jobs)
+        if k!='bldg' and ids and not known and k not in local_lods and k not in ('tran','dem','rwy','brid','tun'):continue
+        top=4 if k=='bldg' else min(4,max([local_lods.get(k,0),*have]) or (2 if k in ('tran','dem','rwy','brid','tun') else 1))
+        for lv in range(top,0,-1):
+            for area in prefectures:
+                url=f'{BASE}3dtiles/{area}-{k}-lod{lv}-latest/tileset.json'
+                jobs.append((k,lv,0,.3,0,url,'tiles',False))
+    # Indoor CityGML 3.0 uses a separate composite. Older LOD4 GML may
+    # also contain rooms and is retained alongside the exterior.
+    for area in prefectures:
+        for lv in (4,3):
+            jobs.append(('indoors',lv,0,.3,0,f'{BASE}3dtiles/{area}-bldg-lod{lv}-interior-latest/tileset.json','tiles',False))
     def priority(item):
         k,lv,year,d,size,url,fmt,texture=item
-        is_fallback=int('/all-' in url and '-latest/' in url)
-        return (is_fallback,-lv,-year,{'tiles':0,'gml':1,'mvt':2}[fmt],-int(texture),d,size,url)
+        fallback=int(d==.3 and fmt=='tiles')
+        # For buildings try genuine LOD4 before lower local levels.
+        # For every other role prefer municipal coverage and fill gaps later.
+        band=(-lv,fallback) if k in ('bldg','indoors') else (fallback,-lv)
+        return (*band,-year,{'tiles':0,'gml':1,'mvt':2}[fmt],-int(texture),d,size,url)
     queue={}
     for item in sorted(jobs,key=priority):
         if item[5] in scheduled:continue
@@ -103,10 +125,11 @@ def acquire(tile,net,attempt):
         role='interiors' if k=='indoors' else ROLES[k]
         tile.epoch=epoch;tile.detail=lv
         token=tile.checkpoint('municipality',url,epoch,lv,role)
-        if fmt!='tiles' and tile.progress.get(token):continue
+        if tile.progress.get(token):continue
         # A cached archive remains useful after the network allowance was
         # spent. The fetcher enforces the byte cap on actual transfers only.
         issues=len(tile.report)
+        incomplete=tile.incomplete;tile.incomplete=False
         start=time.monotonic()
         left=end-start
         tile.deadline=end if left<3. or i+1==len(pending) else min(end,start+max(4.0 if k=='bldg' else 2.7,left*(.50 if k=='bldg' else .24)))
@@ -121,5 +144,8 @@ def acquire(tile,net,attempt):
                 from open_mvt import acquire as vector
                 attempt(tile,lambda:vector(tile,net,url,role))
             if tile.expired():tile.incomplete=True
-            elif fmt!='tiles' and len(tile.report)==issues:tile.progress[token]=True
-        finally:tile.deadline=end
+            elif not tile.incomplete and all(msg[1] in ('FileNotFoundError','OversizedArchiveError') for msg in tile.report[issues:]):
+                tile.progress[token]=True
+        finally:
+            tile.incomplete=tile.incomplete or incomplete
+            tile.deadline=end

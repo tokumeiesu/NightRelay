@@ -6,6 +6,7 @@
 #include "NRCombat.h"
 #include "NRFacilityPolicy.h"
 #include "NRAvatar.h"
+#include "NRPassengerMotion.h"
 #include "NRCharacter.generated.h"
 struct FNRHumanRig;
 class UProceduralMeshComponent;
@@ -25,11 +26,12 @@ public:
     virtual void BeginPlay() override;
     virtual float TakeDamage(float DamageAmount,struct FDamageEvent const& DamageEvent,AController* EventInstigator,AActor* DamageCauser) override;
     virtual void CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult) override;
-    bool InFirstPerson()const{return bFirstView&&!bNPCPreview&&(!bTransitManaged||(!DrivingSeat&&SeatBlend>.99f))&&Inventory.health>0.;}
+    bool InFirstPerson()const{return bFirstView&&!bNPCPreview&&(!bTransitManaged||(!DrivingSeat&&(RideLens.Ready||SeatBlend>.99f)))&&Inventory.health>0.;}
     // Points are world-space, including motion of the handle since the last frame.
     void ReachHandle(const FVector& WorldHandle,const FVector& PalmNormal,float Weight,float Latch,int32 Hand=-1);
     bool HandlingDoor()const{return ContactWeight>.005f;}
     void SetRidePose(float Seated,bool Driver,const FVector& Velocity=FVector::ZeroVector,float Duck=0.f,float Steering=0.f);
+    FNRPassengerMotion& PassengerMotion(){return RideLens;}
     void PlantFoot(int32 Index,FVector Ankle,double Influence){
         Feet[Index&1]=Ankle;FootBlend[Index&1]=FMath::Clamp(Influence,0.,1.);
         PoseDelay=0.f;
@@ -48,6 +50,9 @@ public:
     void SetFirstView(bool Active);
     void ChangeShoulder(){if(!MenuActive())Shoulder=-Shoulder;}
     bool Swinging()const{return bHoldingLine;}
+    bool IsGliding()const{return bGliding;}
+    void ToggleGlider();
+    void StopGlider();
     void ReleaseControls(){bTrigger=false;bAiming=false;Action.bAimHeld=false;Action.bPendingPress=false;Action.Slash.Queued=0.;Action.Slash.bHeldChain=false;bSprinting=false;bReeling=false;StopJumping();}
     bool HasLineTarget()const{return bHasTarget;}
     const FVector& LinePoint()const{return Anchor;}
@@ -55,6 +60,8 @@ public:
     void ResetTravelPose(){
         DropLine();ReleaseControls();ClearAction(true);ReleaseHandle();SetTransitManaged(false);
         bSwimming=false;SwimWeight=WaterOffset=WaterDelay=GripPose=0.f;
+        bHasSafeGround=false;SafeGround=FVector::ZeroVector;
+        RecoveryDelay=LastVz=GroundDip=StepBob=0.f;
     }
     void WorkCounter(FLinearColor Colour,uint32 Seed);
     void AcknowledgeSale(){if(bCounterStaff){ReceiptTime=1.65f;ReactToDeal();}}
@@ -71,7 +78,7 @@ public:
     }
     void ReactToDeal(){Delighted=1.8f;SpeakFor(.8f);}
     virtual void PossessedBy(AController* NewController) override;
-    void Equip(int32 Slot); void ReloadGear(); void CycleOutfit(); void ApplyOutfit(int32 Index); int32 Outfit() const{return OutfitIndex;} const NRAction::Combat& CombatState() const{return Mags[Gun];} NRAction::Snapshot Snapshot() const; bool Restore(const NRAction::Snapshot& S); void UseGear(); void UseMedkit();
+    void Equip(int32 Slot); void SwitchGear(int32 Slot,int32 Which); void ReloadGear(); void CycleOutfit(); void ApplyOutfit(int32 Index); int32 Outfit() const{return OutfitIndex;} const NRAction::Combat& CombatState() const{return Mags[Gun];} NRAction::Snapshot Snapshot() const; bool Restore(const NRAction::Snapshot& S); void UseGear(); void UseMedkit();
     int32 DrinkCount()const{return Drinks;}
     int32 MealCount()const{return Meals;}
     void RestoreFood(int32 DrinkCountIn,int32 MealCountIn){Drinks=FMath::Clamp(DrinkCountIn,0,9);Meals=FMath::Clamp(MealCountIn,0,9);}
@@ -82,7 +89,7 @@ public:
     void GearWeapon(int32 Which){
         if(Which>=0&&Which<NRAction::WeaponCount&&!bTransitManaged&&!bSwimming&&Inventory.health>0.){
             if(Gun==Which&&Inventory.equipped==2)return;
-            Gun=Which;Equip(2);
+            SwitchGear(2,Which);
         }
     }
     bool UseVirtualService(NRFacility::Wallet& Wallet,NRFacility::Role ServiceRole,double Now,double Distance);
@@ -92,17 +99,17 @@ public:
     void SetTransitManaged(bool Active){
         bTransitManaged=Active;
         if(Active){ReleaseControls();ClearAction(true);}
-        else {CabinArms(false);SetRidePose(0.f,false);ReleaseHandle();}
+        else {RideLens=FNRPassengerMotion{};CabinArms(false);SetRidePose(0.f,false);ReleaseHandle();}
     }
     void SelectGun(int32 Type);
     void NextGun();
-    void CycleLoadout(){if(!bTransitManaged&&!bSwimming&&Inventory.health>0){Gun=(Gun+1)%NRAction::WeaponCount;Equip(2);}}
+    void CycleLoadout(){if(!bTransitManaged&&!bSwimming&&Inventory.health>0){GearWeapon((Gun+1)%NRAction::WeaponCount);}}
     const TCHAR* GunName()const{return NRCombat::Name(Gun);}
     bool IsArmed()const{return Armed();}
     bool IsMelee()const{return Armed()&&NRAction::Blade(Gun);}
     bool InCover()const{return Action.Cover.Stuck;}
     const NRCombat::FState& ActionState()const{return Action;}
-    float LoadProgress()const{return Loading>0?float(1.-Loading/FMath::Max(.01,NRAction::Guns[Gun].load)):0.f;}
+    float LoadProgress()const{return Loading>0?float(FMath::Clamp(1.-Loading/FMath::Max(.01,NRCombat::LoadSeconds(Gun,ShellCount)),0.,1.)):0.f;}
     void ToggleCover();
     void InterruptSequence();
     void StopForPanel();
@@ -128,7 +135,9 @@ private:
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Cable;
     TWeakObjectPtr<UPrimitiveComponent> AnchorSurface;
     FVector Anchor=FVector::ZeroVector,LocalAnchor=FVector::ZeroVector;
-    bool bFirstView=false,bHoldingLine=false,bHasTarget=false,bReeling=false;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> GliderWing;
+    bool bFirstView=false,bHoldingLine=false,bHasTarget=false,bReeling=false,bGliding=false;
+    float GliderBoostCd=0.f;
     double Shoulder=1.,Cord=0.,HangTime=0.,SeekDelay=0.;
     FVector ContactPoint=FVector::ZeroVector,ContactNormal=FVector::ForwardVector,StepVelocity=FVector::ZeroVector;
     float SeatBlend=0,EntryDuck=0,SteeringTurn=0,ContactWeight=0,FingerGrip=0,ContactTTL=0;
@@ -140,6 +149,8 @@ private:
         double Weight=0.,Curl=0.;
     };
     FPalmTarget CabinHand[2];
+    FNRPassengerMotion RideLens;
+    bool PassengerCamera(FMinimalViewInfo& Out);
     bool DrivingSeat=false,bCabinArms=false;
     float StepBob=0,GripPose=0,GroundDip=0,LastVz=0;
     void CastLine();
@@ -174,7 +185,8 @@ private:
     void UpdateCover(float D);
     void UpdateAim(float D);
     void StartAttack();
-    void StepAttack(float D);
+    void StepAttack(float D); void UpdateDuel();
+    void StepGroundWave(double Age);
     void BladeTest(FVector A,FVector B,int32 Strike);
     void ResolveContact(ANRCharacter* Other,const FHitResult& Hit,FVector Dir,float Power,double Factor);
     void HitFeedback(const FHitResult& Hit,FVector Dir,int32 Kind);
@@ -210,6 +222,7 @@ private:
     void Shotgun(){SelectGun(2);}
     void FireShot();
     void TickCombat(float D);
+    void CycleWeapon(float D);
     void ShotFX(const FVector& Start,const FVector& End,const FVector& Direction,bool Impact);
     void GunSound(bool Reload);
     NRGameplay::Inventory Inventory; NRGameplay::Wanted Wanted;

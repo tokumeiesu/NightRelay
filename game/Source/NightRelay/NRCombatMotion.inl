@@ -84,11 +84,8 @@ inline double Advance(double F){
     return NRTrack::Value(Vals,F);
 }
 inline int32 StrikeAt(double F){
-    if(F>=10.5&&F<17.2)return 0;
-    if(F>=34.&&F<41.)return 1;
-    if(F>=49.&&F<56.)return 2;
-    if(F>=96.&&F<103.)return 3;
-    if(F>=118.&&F<125.5)return 4;
+    for(int32 I=0;I<UE_ARRAY_COUNT(NRCombat::CutStart);++I)
+        if(F>=NRCombat::CutStart[I]&&F<NRCombat::CutEnd[I])return I;
     return INDEX_NONE;
 }
 }
@@ -97,26 +94,31 @@ struct FHold {
     V Grip=V::ZeroVector,Left=V::ZeroVector,LeftDir=V::ForwardVector;
     FQuat Q=FQuat::Identity;
     FTransform Feed=FTransform::Identity,Slide=FTransform::Identity;
-    double Curl=.78,Lean=0.,Arm=1.;
+    V Right=V::ZeroVector,RightDir=V::ForwardVector;
+    double Curl=.78,RightCurl=.83,Lean=0.,Arm=1.;
+    bool FeedVisible=true;
 };
 // Shoulder, palm, moving magazine and bolt are a single cycle. Clip 1
 // raises the barrel first, drops the support hand, seats, racks and lowers.
 inline FHold Firearm(int32 K,double Aim,double Raise,double Recoil,double Draw,double Loading,
-                     bool Eyes,V Head,V Stock,double Cover,double Side,double Agility,double Bolt,double LastShot){
+                     bool Eyes,V Head,V Stock,double Cover,double Side,double Agility,double Bolt,double LastShot,int32 Count){
     const bool Pistol=K==0,Shotgun=K==2,Precision=K==3;
-    const double F=Loading>0.?60.*(1.-Loading/NRAction::Guns[K].load):0.;
+    const double Phase=Loading>0.?NRCombat::ShellFrame(K,Count,Loading):0.;
+    const double F=FMath::Clamp(60.*Phase/NRCombat::LoadFrames(K,Count),0.,60.);
     const double Lift=NRTrack::Window(F,0.,13.,48.,60.);
     const double Bank=NRTrack::Window(F,1.,12.,41.,58.);
-    const double Rack=NRTrack::Window(F,39.,47.,52.,57.);
+    const double Rack=Pistol||K==NRAction::Carbine?NRTrack::Window(F,39.,47.,52.,57.):0.;
     const double Point=FMath::Clamp(Raise*(1.-Bank),0.,1.);
     const double Cycle=NRTrack::Window(LastShot,0.,.032,.043,.095);
-    const double Pump=Shotgun?NRTrack::Window(LastShot,.15,.28,.31,.49):0.;
-    const double BoltBack=Precision?NRTrack::Window(LastShot,.28,.43,.51,.69):0.;
+    const double Pump=Shotgun?NRTrack::Window(Bolt,.15,.279,.31,.49):0.;
+    const double Manual=Precision?FMath::Max(NRTrack::Window(Bolt,.072,.21,.755,.88),NRTrack::Window(F,36.,41.,55.,59.)):0.;
+    const double Unlock=Precision?FMath::Max(NRTrack::Window(Bolt,.20,.296,.666,.76),NRTrack::Window(F,41.,44.,52.,55.)):0.;
+    const double BoltBack=Precision?FMath::Max(NRTrack::Window(Bolt,.29,.438,.506,.67),NRTrack::Window(F,44.,48.,49.,52.)):0.;
     const double Walk=FMath::Sin(LastShot*1.6)*Agility;
     const double Down=1.-Point;
     const double AimPitch=Aim*(Eyes?1.:Point);
     const double Pitch=FMath::Lerp(AimPitch-(Eyes?16.:Pistol?55.:31.)*Down,
-        Pistol?17.:Shotgun?13.:29.,Lift)+Recoil*(Pistol?4.85:3.1)+Cycle*1.1-Draw*34.+Walk*1.25;
+        Pistol?17.:Shotgun?13.:29.,Lift)+Recoil*(Pistol?4.85:3.1)+Cycle*1.1-Draw*34.+Walk*1.25-Manual*4.8-Pump*2.1;
     const double Yaw=-2.2*Point+(Pistol?7.:15.)*Bank+(Pistol?13.:-21.)*Down*(1.-Bank)-11.*Side*Cover;
     const auto Q=FRotator(Pitch,Yaw,(Pistol?27.:37.)*Bank+5.*Down+Cover*Side*16.-2.4*Recoil).Quaternion();
     FHold Gun;Gun.Q=Q;
@@ -131,32 +133,85 @@ inline FHold Firearm(int32 K,double Aim,double Raise,double Recoil,double Draw,d
         Origin=FMath::Lerp(Origin,V(21.,10.,20.),Bank);
         Origin.Z+=Agility*1.7-Draw*7.;
     }
+    Origin+=V(-1.5,2.1,-3.7)*Manual;
     Gun.Grip=Origin;
     const auto Bone=[&](V P){return Origin+Q.RotateVector(P);};
-    V Fore=Pistol?V(2.7,-3.4,-2.4):V(27.-8.*Pump,-2.22,1.);
+    V Fore=Pistol?V(2.7,-3.4,-2.4):V(27.-9.*Pump,-2.22,1.);
     const double Unseat=NRTrack::Window(F,13.,21.,29.,37.);
     const double Fetch=NRTrack::Window(F,19.,24.,27.,32.);
     const double Index=NRTrack::Window(F,6.,13.,36.,42.);
     const double Withdraw=NRTrack::Window(F,44.,49.,50.,54.);
-    const double ReloadPump=Shotgun?NRTrack::Window(F,4.,9.,42.,49.):0.;
-    Gun.Slide=FTransform(FQuat::Identity,V(-(Pistol?3.3:2.)*Cycle-Pump*9.-BoltBack*8.7-Withdraw*4.5-ReloadPump*6.,0,0));
+    // Rotate around the bore, then translate the entire bolt and its handle.
+    const FQuat LiftBolt(V::ForwardVector,Unlock*.93);
+    const V Pivot(0.,0.,7.52);
+    const double SlideX=Precision?-8.7*BoltBack:Shotgun?-9.*Pump:-(Pistol?3.3:2.)*Cycle-Withdraw*4.5;
+    Gun.Slide=FTransform(LiftBolt,Pivot-LiftBolt.RotateVector(Pivot)+V(SlideX,0.,0.));
+    const V Knob=Gun.Slide.TransformPosition({2.,6.54,7.8});
+    const V TriggerAim=Q.RotateVector({.63,-.22,.75}).GetSafeNormal();
+    const V ControlAim=Q.RotateVector({.48,-.73,.41+.24*Unlock}).GetSafeNormal();
+    Gun.RightDir=FMath::Lerp(TriggerAim,ControlAim,Manual).GetSafeNormal();
+    const V Arc=Q.RotateVector({2.,4.8,2.4})*(Manual*(1.-Manual)*4.);
+    Gun.Right=FMath::Lerp(Bone({-4.18,1.63,-4.95}),Bone(Knob)-ControlAim*7.35,Manual)+Arc;
+    Gun.RightCurl=.83-.42*Manual*(1.-Manual)*4.+.12*Unlock;
+    Gun.FeedVisible=F<22.||F>27.;
     const V Detach((-5.-9.*Fetch)*Unseat,-8.*Unseat,(-19.-4.*Fetch)*Unseat);
     const FQuat Cant=FRotator(-14.*Unseat,4.*Unseat,18.*Unseat).Quaternion();
     Gun.Feed=FTransform(Cant,Detach);
     const auto Magazine=(Pistol?V(.21,-.91,-6.7):V(12.6,-1.7,Precision?-1.9:-6.6));
     V Palm=FMath::Lerp(Bone(Fore),Bone(Cant.RotateVector(Magazine)+Detach),Index);
+    double ShellGrip=0.;
     if(Shotgun){
-        const double Shell=FMath::Fmod(FMath::Max(F-6.,0.),7.0)/7.;
-        const double Feed=NRTrack::Window(F,5.,8.,45.,48.);
-        const auto Port=V(12.,-4.4*(1.-Shell),-16.+18.*NRTrack::Ease(Shell,.12,.85));
-        Gun.Feed=FTransform(FRotator(-77.,0.,0.).Quaternion(),Port);
-        Palm=FMath::Lerp(Bone(Fore),Bone(Port),Feed);
+        const double Last=5.+Count*7.;
+        const double Stroke=FMath::Fmod(FMath::Max(Phase-5.,0.),7.);
+        const double Seat=NRTrack::Window(Stroke,0.,5.42,5.85,7.);
+        const double Feed=NRTrack::Window(Phase,0.,5.,Last,Last+8.);
+        const V Port(5.+7.2*Seat,-5.4*(1.-Seat),-15.+17.*Seat);
+        Gun.FeedVisible=Phase>=5.&&Phase<Last&&Stroke<5.85;
+        Gun.Feed=FTransform(FRotator(49.+41.*Seat,0.,0.).Quaternion(),Port);
+        Palm=FMath::Lerp(Bone(Fore),Bone(Port+V(-2.4,-.7,-.84)),Feed);
+        ShellGrip=Feed*(.44+.38*Seat);
     }
     Palm=FMath::Lerp(Palm,Bone(V((Pistol?1.8:15.3)-4.5*Withdraw,-1.9,Pistol?10.1:12.5)),Rack);
     Gun.LeftDir=Q.RotateVector(FMath::Lerp(Pistol?V(.74,.32,.53):V(.87,.33,.2),V(.28,.72,-.59),Rack)).GetSafeNormal();
     Gun.Left=Palm-Gun.LeftDir*7.2;
     Gun.Arm=Pistol?FMath::Max(Lift,NRTrack::Ease(Raise,.04,.69)):1.;
-    Gun.Curl=.83-.38*Fetch-.17*Rack;Gun.Lean=Lift;
+    Gun.Curl=Shotgun?.83-ShellGrip*.56:.83-.38*Fetch-.17*Rack;Gun.Lean=Lift;
     return Gun;
 }
+}
+
+// Shared 24 fps transfer. The release and grasp anchors also work when the
+// player reverses a switch, including mid-reload and while leaning.
+namespace NRCombatMotion {
+struct FHandOff {
+    double Carry=0.,Open=0.,Reach=1.,Support=1.,Look=0.,Arc=0.;
+    bool Out=false;
+    V Dock=V::ZeroVector;
+    FQuat Angle=FQuat::Identity;
+    explicit FHandOff(const NRCombat::FExchange& M,int32 K,bool Enabled){
+        if(!Enabled||!M.Active()||K<0)return;
+        Out=M.Lowering()||M.To<0;
+        const bool Blade=NRAction::Blade(K);
+        const bool Belt=Blade||K==NRAction::Pistol;
+        const double T=M.Now;
+        const double U=Out?NRTrack::Ease(T,0.,M.Release):1.-NRTrack::Ease(T,M.Take,M.End);
+        Carry=U;
+        Support=1.-NRTrack::Ease(U,.12,.72);
+        Open=NRTrack::Window(T,M.Release-.78,M.Release+.65,M.Take-.78,M.Take+.65);
+        if(M.From<0){Reach=NRTrack::Ease(T,0.,M.Take);Open=1.-NRTrack::Ease(T,M.Take-.9,M.Take+.73);}
+        if(M.To<0){Reach=1.-NRTrack::Ease(T,M.Release,M.End);Open=NRTrack::Ease(T,M.Release-.8,M.Release+.53);}
+        Look=NRTrack::Window(T,0.,FMath::Max(.9,M.Release),M.Take,M.End+.001)*Reach;
+        Arc=4.*U*(1.-U);
+        Dock=Belt?V(4.,27.,1.2):V(15.,27.,16.);
+        if(Blade)Dock+=V(-4.,3.,6.);
+        const FRotator CarryAngle=K==NRAction::Saber?FRotator(-151.,-11.,9.):
+            K==NRAction::Baton?FRotator(-112.,-4.,0.):Belt?FRotator(-85.,9.,8.):FRotator(-69.,16.,38.);
+        Angle=CarryAngle.Quaternion();
+    }
+    void Place(const NRCombat::FExchange& M,V& P,FQuat& Q)const{
+        if(Out&&M.Captured){P=M.Start.GetLocation();Q=M.Start.GetRotation();}
+        P=FMath::Lerp(P,Dock,Carry)+V(6.4,5.7,6.2)*Arc;
+        Q=FQuat::Slerp(Q,Angle,Carry);
+    }
+};
 }

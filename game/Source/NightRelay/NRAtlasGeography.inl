@@ -1,4 +1,4 @@
-// Included in NRAtlas. Only immutable, decoded polylines leave the worker.
+// Included in NRAtlas. Only immutable, decoded geometry leaves the worker.
 // Each page is addressed by numerical tile id, never by a worker-supplied path.
 struct FGeoLine{
     FVector A,B;
@@ -11,17 +11,24 @@ struct FGeoName{
     int32 Kind=0;
     double Rank=0.;
 };
+struct FLandStrip{
+    uint16 Top=0,Bottom=0,Left0=0,Right0=0,Left1=0,Right1=0;
+    uint8 Paint=0;
+};
 struct FGeoPage{
     FString Key;
     int32 Zoom=-1;
     FVector2D Center=FVector2D::ZeroVector;
     TArray<FGeoLine> Lines;
+    TArray<FLandStrip> Areas;
+    FVector Corners[4]{};
+    bool LandReady=false;
     TArray<FGeoName> Names;
     double Used=0.;
     bool Valid=false;
 };
 static int32 GeographyLevel(int32 Zoom){
-    return FMath::Clamp(Zoom-(Zoom<=6?2:1),0,14);
+    return Zoom>=14?14:FMath::Clamp(Zoom-(Zoom<=6?2:1),0,14);
 }
 static FGeoPage ReadGeography(const FString& Base,const FString& Key){
     FGeoPage Out;Out.Key=Key;
@@ -60,7 +67,7 @@ static FGeoPage ReadGeography(const FString& Base,const FString& Key){
         const TArray<TSharedPtr<FJsonValue>>* Row=nullptr;
         if(!Value.IsValid()||!Value->TryGetArray(Row)||!Row||Row->Num()!=6)continue;
         double K,U,V,S,T,RGB;
-        if(!Read((*Row)[0],K,0.,10.)||!Read((*Row)[1],U,0.,8192.)||!Read((*Row)[2],V,0.,8192.)||
+        if(!Read((*Row)[0],K,0.,11.)||!Read((*Row)[1],U,0.,8192.)||!Read((*Row)[2],V,0.,8192.)||
            !Read((*Row)[3],S,0.,8192.)||!Read((*Row)[4],T,0.,8192.)||!Read((*Row)[5],RGB,-1.,16777215.))continue;
         Out.Lines.Add({Unit(Location(U,V)),Unit(Location(S,T)),int32(K),int32(RGB)});
     }
@@ -77,6 +84,28 @@ static FGeoPage ReadGeography(const FString& Base,const FString& Key){
         const auto LL=Location(U,V);
         Out.Names.Add({Unit(LL),LL,MoveTemp(Name),int32(K),Rank});
     }
+    Out.LandReady=Zoom<8;
+    if(Zoom>=8){
+        const FString Path=FPaths::Combine(Base,TEXT("map-atlas"),TEXT("geography-v1"),Key+TEXT(".land"));
+        const int64 Size=IFileManager::Get().FileSize(*Path);
+        TArray<uint8> Raw;
+        if(Size>=16&&Size<=624016&&FFileHelper::LoadFileToArray(Raw,*Path)&&Raw.Num()==Size){
+            auto U16=[&](int32 Offset)->uint16{return uint16(Raw[Offset])|(uint16(Raw[Offset+1])<<8);};
+            const int32 Count=U16(10);
+            if(FMemory::Memcmp(Raw.GetData(),"NRL1",4)==0&&U16(4)==Zoom&&U16(6)==X&&U16(8)==Y&&
+               U16(12)==16384&&Count*13+16==Raw.Num()){
+                Out.Areas.Reserve(Count);
+                for(int32 J=0;J<4;J++)Out.Corners[J]=Unit(Location((J&1)*8192.,(J>>1)*8192.));
+                for(int32 J=16;J<Raw.Num();J+=13){
+                    const FLandStrip Band={U16(J+1),U16(J+3),U16(J+5),U16(J+7),U16(J+9),U16(J+11),Raw[J]};
+                    if(!Band.Paint||Band.Paint>13||Band.Top>=Band.Bottom||Band.Bottom>16384||
+                       Band.Left0>Band.Right0||Band.Left1>Band.Right1||Band.Right0>16384||Band.Right1>16384)continue;
+                    Out.Areas.Add(Band);
+                }
+                Out.LandReady=true;
+            }
+        }
+    }
     Out.Valid=true;
     return Out;
 }
@@ -85,14 +114,14 @@ struct FGeoCache{
     TMap<FString,FGeoPage> Pages;
     TArray<FPending> Pending;
     TArray<FString> Queue;
-    bool Visible=false;
-    void Ready(const FString& Key){
+    bool Visible=false,LandVisible=false;
+    void Ready(const FString& Key,bool Updated=false){
         if(Key.Len()>19||Queue.Num()>=40)return;
         if(auto* Page=Pages.Find(Key)){
             Page->Used=FPlatformTime::Seconds();
-            if(Page->Valid)return;
+            if(Page->Valid&&Page->LandReady&&!Updated)return;
         }
-        if(!Pending.ContainsByPredicate([&](const auto& Request){return Request.Key==Key;}))Queue.AddUnique(Key);
+        if(Updated||!Pending.ContainsByPredicate([&](const auto& Request){return Request.Key==Key;}))Queue.AddUnique(Key);
     }
     void Pump(bool Conserve){
         const double Now=FPlatformTime::Seconds();
@@ -113,7 +142,11 @@ struct FGeoCache{
             Pages.Remove(Key);
         }
         while(!Queue.IsEmpty()&&Pending.Num()<(Conserve?1:2)){
-            const FString K=Queue[0],Base=WorldDir();Queue.RemoveAt(0,1,EAllowShrinking::No);
+            const int32 Next=Queue.IndexOfByPredicate([&](const auto& Id){
+                return !Pending.ContainsByPredicate([&](const auto& Work){return Work.Key==Id;});
+            });
+            if(Next==INDEX_NONE)break;
+            const FString K=Queue[Next],Base=WorldDir();Queue.RemoveAt(Next,1,EAllowShrinking::No);
             Pending.Add(FPending{K,Async(EAsyncExecution::ThreadPool,[Base,K]{return ReadGeography(Base,K);})});
         }
     }

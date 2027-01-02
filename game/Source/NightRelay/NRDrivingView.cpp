@@ -173,6 +173,7 @@ void Dashboard(FParts& B,EKind Type,double Side,FParts& Card,FParts& Selector,FP
 }
 
 bool ANRGameMode::RightHandCab()const{
+    if(StreetTrafficSide==TEXT("left")||StreetTrafficSide==TEXT("right"))return StreetTrafficSide==TEXT("left");
     int32 Count=0,Left=0;
     for(const auto& Row:RoadFixtureRows){
         if(Row.Kind!=NRRoadFixture::Kind::Sign||Row.RegionCode.IsEmpty())continue;

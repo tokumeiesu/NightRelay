@@ -20,8 +20,9 @@ static FExposureSample Exposure(const FSection& R,const NRDriveSpace::FNetwork& 
             if(Rise< -198.||Rise>1190.)return;
             // Ignore a neighbouring carriageway that merely touches the
             // outside of the shoulder. Only a lane inside the lining matters.
-            V.SameGrade|=Rise<633.&&S.Inside(P,8.);
-            if(FMath::Abs(S.Dir|R.Right)<.49)return;
+            const bool Crossing=FMath::Abs(S.Dir|R.Right)>=.49;
+            V.SameGrade|=Rise<633.&&(Crossing||FMath::Abs(K)<.9)&&S.Inside(P,8.);
+            if(!Crossing)return;
             V.Cross=true;
             if(Floor<V.Street){
                 V.Street=Floor;V.Bridge=S.Has(NRDriveSpace::Bridge);
@@ -161,28 +162,22 @@ static FEnclosure ResolveRoof(const NRBore::Path& Way,TArray<FSection>& Rings,
 // because of a junction or a branch on this side of the carriageway.
 template<class FHeight>
 static void RetainEdge(FBatch& M,const FVector& P,const FVector& Q,
-                       const FVector& Out,FHeight Height,const NRDriveSpace::FNetwork& Roads,
+                       const FVector& Out,FHeight Height,
                        bool Flip){
     const auto R=(P+Q)*.5;
     auto Grade=[&](FVector X){return Height(FVector2D(X))-X.Z;};
-    double H0=Grade(P),H1=Grade(Q);
-    const double Crown=FMath::Max(0.,Grade(R)-(H0+H1)*.5);
-    bool Drive=false;
-    for(const FVector& V:{P,R,Q}){
-        Roads.Visit(FVector2D(V),[&](const NRDriveSpace::FStrip& Strip){
-            const FVector2D XY(V);
-            if(!Strip.Inside(XY,14.))return;
-            const double Dz=Strip.Z(Strip.T(XY))-V.Z;
-            if(Dz> -202.&&Dz<480.)Drive=true;
-        });
-    }
-    const double Base0=FMath::Max(-2200.,FMath::Min(-36.,H0-38.));
-    const double Base1=FMath::Max(-2200.,FMath::Min(-36.,H1-38.));
-    const double Cap0=Drive?-2.:FMath::Clamp(H0+Crown+24.,0.,2750.);
-    const double Cap1=Drive?-2.:FMath::Clamp(H1+Crown+24.,0.,2750.);
+    // The outside edge must meet the DEM even on a cross slope. A branch
+    // cuts only its actual free profile out of the completed wall at publish.
+    const double H0=FMath::Max(Grade(P),Grade(P+Out));
+    const double H1=FMath::Max(Grade(Q),Grade(Q+Out));
+    const double Crown=FMath::Max(0.,FMath::Max(Grade(R),Grade(R+Out))-(H0+H1)*.5);
+    const double Base0=FMath::Max(-2200.,FMath::Min(-36.,FMath::Min(Grade(P),Grade(P+Out))-38.));
+    const double Base1=FMath::Max(-2200.,FMath::Min(-36.,FMath::Min(Grade(Q),Grade(Q+Out))-38.));
+    const double Cap0=FMath::Clamp(H0+Crown+32.,0.,4800.);
+    const double Cap1=FMath::Clamp(H1+Crown+32.,0.,4800.);
     const FVector A=P+Up*Cap0,B=Q+Up*Cap1;
     Panel(M.Barrier,P+Up*Base0,Q+Up*Base1,B,A,Stone,Flip);
-    if(Drive||FMath::Max(Cap0,Cap1)<17.)return;
+    if(FMath::Max(Cap0,Cap1)<17.)return;
     Panel(M.Trim,A,B,B+Out,A+Out,Pale,Flip);
     Panel(M.Trim,A+Out,B+Out,Q+Out+Up*Base1,P+Out+Up*Base0,Stone,Flip);
     if(FMath::Min(Cap0,Cap1)>130.){
@@ -192,17 +187,17 @@ static void RetainEdge(FBatch& M,const FVector& P,const FVector& Q,
 }
 template<class FHeight>
 static bool OpenAir(FBatch& M,const FSection& A,const FSection& B,FHeight Height,
-                    TArray<NRRoadTrench::Cut>& Cuts,bool Excavate,const NRDriveSpace::FNetwork& Roads){
+                    TArray<NRRoadTrench::Cut>& Cuts,bool Excavate){
     if(Excavate){
         NRRoadTrench::Cut Cut;
-        if(!Prism(A,B,55.,55.,Cut,false))return false;
+        if(!Prism(A,B,45.,45.,Cut,false))return false;
         Cut.daylight=true;
         Cuts.Add(MoveTemp(Cut));
     }
     for(double Side:{-1.,1.}){
         const FVector P=A.At(Side*(A.Half+48.)),Q=B.At(Side*(B.Half+48.));
         const FVector Out=FVector((A.Right+B.Right).GetSafeNormal(),0.)*(Side*25.);
-        RetainEdge(M,P,Q,Out,Height,Roads,Side<0.);
+        RetainEdge(M,P,Q,Out,Height,Side<0.);
         Panel(M.Concrete,A.At(Side*A.Half),B.At(Side*B.Half),Q,P,Stone,Side<0.);
     }
     return true;

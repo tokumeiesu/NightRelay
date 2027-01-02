@@ -201,6 +201,12 @@ bool ANRPlayerRoadPawn::LoadUserCarVisual(){
 
     TArray<UStaticMesh*> BodyMeshes,DoorFLMeshes,WiperLMeshes,WiperRMeshes,SteerMeshes,WheelMeshes,HeadMeshes,BrakeMeshes,OtherDoorMeshes;
     TArray<USkeletalMesh*> BodySkelMeshes,DoorFLSkelMeshes;
+    TArray<UStaticMesh*> FrontRight;
+    TArray<USkeletalMesh*> FrontRightSkel;
+    auto IsRight=[](const FString& Low){
+        return (Low.Contains(TEXT("door_fr"))&&!Low.Contains(TEXT("door_frame")))||Low.Contains(TEXT("doorglass_fr"))||
+            Low.Contains(TEXT("door_r_front"))||Low.Contains(TEXT("door_frame_rfront"));
+    };
     auto IsFrontLeftDoorPart=[](const FString& Low)->bool{
         if(Low.Contains(TEXT("_001"))||Low.Contains(TEXT("_002"))||Low.Contains(TEXT("_003")))return false;
         if(Low.Contains(TEXT("door_fl"))||Low.Contains(TEXT("doorglass_fl"))||Low.Contains(TEXT("door_l_front"))||Low.Contains(TEXT("door_frame_lfront")))return true;
@@ -215,7 +221,8 @@ bool ANRPlayerRoadPawn::LoadUserCarVisual(){
         auto* Mesh=LoadObject<UStaticMesh>(nullptr,*Path,nullptr,LOAD_NoWarn);
         if(!Mesh)continue;
         const FString Low=Path.ToLower();
-        if(IsFrontLeftDoorPart(Low))DoorFLMeshes.Add(Mesh);
+        if(IsRight(Low))FrontRight.Add(Mesh);
+        else if(IsFrontLeftDoorPart(Low))DoorFLMeshes.Add(Mesh);
         else if(Low.Contains(TEXT("door_fr"))||Low.Contains(TEXT("doorglass_fr"))||
                 Low.Contains(TEXT("door_rl"))||Low.Contains(TEXT("doorglass_rl"))||
                 Low.Contains(TEXT("door_rr"))||Low.Contains(TEXT("doorglass_rr"))||
@@ -232,9 +239,22 @@ bool ANRPlayerRoadPawn::LoadUserCarVisual(){
         auto* SM=LoadObject<USkeletalMesh>(nullptr,*Path,nullptr,LOAD_NoWarn);
         if(!SM)continue;
         const FString Low=Path.ToLower();
-        if(IsFrontLeftDoorPart(Low))DoorFLSkelMeshes.Add(SM);
+        if(IsRight(Low))FrontRightSkel.Add(SM);
+        else if(IsFrontLeftDoorPart(Low))DoorFLSkelMeshes.Add(SM);
         else BodySkelMeshes.Add(SM);
     }
+    const auto* LocalRules=GetWorld()->GetAuthGameMode<ANRGameMode>();
+    bool RightDrive=LocalRules&&LocalRules->RightHandCab();
+    FBox WheelBounds(ForceInit),SkinBounds(ForceInit);
+    for(auto* M:SteerMeshes)WheelBounds+=M->GetBoundingBox();
+    for(auto* M:BodyMeshes)SkinBounds+=M->GetBoundingBox();
+    if(WheelBounds.IsValid&&SkinBounds.IsValid&&
+       FMath::Abs(WheelBounds.GetCenter().Y-SkinBounds.GetCenter().Y)>SkinBounds.GetSize().Y*.075)
+        RightDrive=WheelBounds.GetCenter().Y>SkinBounds.GetCenter().Y;
+    if((RightDrive||(DoorFLMeshes.IsEmpty()&&DoorFLSkelMeshes.IsEmpty()))&&(!FrontRight.IsEmpty()||!FrontRightSkel.IsEmpty())){
+        Swap(FrontRight,DoorFLMeshes);Swap(FrontRightSkel,DoorFLSkelMeshes);
+    }
+    OtherDoorMeshes.Append(FrontRight);BodySkelMeshes.Append(FrontRightSkel);
     if(BodyMeshes.IsEmpty()&&DoorFLMeshes.IsEmpty()&&BodySkelMeshes.IsEmpty()&&DoorFLSkelMeshes.IsEmpty())return false;
 
     FBox Combined(ForceInit);
@@ -307,13 +327,13 @@ bool ANRPlayerRoadPawn::LoadUserCarVisual(){
         Comp->RegisterComponent();
     }
 
-    // Door FL hinge pivot (left front door swings outward on Z axis).
+    // Keep the historical component name while hinging the selected driver leaf.
     if(!DoorFLMeshes.IsEmpty()||!DoorFLSkelMeshes.IsEmpty()){
         FBox DoorBox(ForceInit);
         for(auto* M:DoorFLMeshes)if(M)DoorBox+=M->GetBoundingBox();
         for(auto* SM:DoorFLSkelMeshes)if(SM)DoorBox+=SM->GetBounds().GetBox();
         FactoryDoor=DoorBox;
-        const FVector Hinge(DoorBox.Max.X,DoorBox.Min.Y,DoorBox.GetCenter().Z);
+        const FVector Hinge(DoorBox.Max.X,DoorBox.GetCenter().Y>Center.Y?DoorBox.Max.Y:DoorBox.Min.Y,DoorBox.GetCenter().Z);
         DoorPivotFL=NewObject<USceneComponent>(this,TEXT("NRDoorPivotFL"));
         AddInstanceComponent(DoorPivotFL);DoorPivotFL->SetupAttachment(View);
         DoorPivotFL->SetRelativeLocation(Hinge);DoorPivotFL->RegisterComponent();

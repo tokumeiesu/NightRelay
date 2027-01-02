@@ -1,4 +1,5 @@
 // Genuine Z17 aerial samplers, never a camera pose or a full-resolution UV.
+import {isJapanPhoto} from './jp-photo-region.mjs';
 import {lstat,mkdir,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {atomic,get,sha} from './import-map.mjs';
@@ -28,7 +29,7 @@ async function cached(path){
 }
 function region(p){
  const z=tileCenter(p),ch=swiss(p);
- return {ch,jp:z.lat>=24&&z.lat<=46&&z.lon>=123&&z.lon<=146,credit:ch?SWISS:GSI+' | https://maps.gsi.go.jp/development/ichiran.html'};
+ return {ch,jp:isJapanPhoto(z.lat,z.lon),credit:ch?SWISS:GSI+' | https://maps.gsi.go.jp/development/ichiran.html'};
 }
 async function pieces(dir,p,out){
  // Accept an individual valid Z18 cell at its exact known location. No

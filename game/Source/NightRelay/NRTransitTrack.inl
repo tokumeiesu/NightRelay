@@ -33,16 +33,48 @@ void AdoptTracks(const NRTransportRail::FNetwork& Map,uint64 Serial){
         Runs.Remove(It.Key());Landings.Remove(It.Key());Landings.Remove(It.Value().End);It.RemoveCurrent();
     }
 }
+// A rigid coach bears on two bogies. Preserve the centre of the door at
+// stops, use the actual rail samples for pitch and avoid snapping to a
+// crossing line when the timetable sample is several metres off its track.
 static FVector DirectionOn(const NRTransportRail::FRoute& Route,double At){
-    return (Route.At(At+5.8)-Route.At(At-5.8)).GetSafeNormal();
+    const double Axle=Route.Tram?348.:614.;
+    return (Route.At(At+Axle)-Route.At(At-Axle)).GetSafeNormal();
+}
+static void LocalCoachPose(const NRTransportRail::FRoute& R,double At,FVector& Pos,FVector& Dir){
+    Pos=R.At(At);Dir=DirectionOn(R,At);
+    const double Axle=R.Tram?348.:614.;
+    if(At>Axle&&At+Axle<R.Length.Last()){
+        const auto Mid=(R.At(At+Axle)+R.At(At-Axle))*.5;
+        double Blend=1.;
+        for(const auto& Stop:R.Stops)if(FMath::Abs(At-Stop.At)<1400.)
+            Blend=FMath::Min(Blend,FMath::SmoothStep(320.,1400.,FMath::Abs(At-Stop.At)));
+        const auto Correction=(Mid-Pos).GetClampedToMaxSize(28.);
+        Pos+=FVector(Correction.X,Correction.Y,FMath::Clamp(Correction.Z,-12.,12.))*Blend;
+    }
+    Pos.Z+=1.2;
 }
 bool RailPosition(const FVector& Pos,const FVector& Tangent,double Z,bool IsTram,int32 IsMetro,FVector& Point,FVector* Direction=nullptr)const{
     if(!TrackMap)return false;
     NRTransportRail::FPin Hit;
-    if(!TrackMap->Nearest(FVector2D(Pos),IsTram?595.:960.,Hit,FVector2D(Tangent),IsTram?1:0,IsMetro,Z))return false;
-    if((IsMetro==1&&!Hit.Metro&&!Hit.Tunnel)||(Z!=DBL_MAX&&FMath::Abs(Hit.P.Z-Z)>260.))return false;
+    const double Radius=IsTram?595.:960.;
+    if(!TrackMap->Nearest(FVector2D(Pos),Radius,Hit,FVector2D(Tangent),IsTram?1:0,IsMetro,Z,-100,-1,false,260.))return false;
     Point=Hit.P+FVector(0,0,1.2);
-    if(Direction)*Direction=Hit.Heading;
+    if(!Direction)return true;
+    *Direction=Hit.Heading;
+    const int32 Layer=TrackMap->Spans[Hit.Index].Grade;
+    const double Axle=IsTram?348.:614.;
+    FVector P[2];
+    for(int32 K=0;K<2;++K){
+        const double Sign=K?1.:-1.;
+        const auto Want=Hit.P+Hit.Heading*Sign*Axle;
+        NRTransportRail::FPin End;
+        if(!TrackMap->Nearest(FVector2D(Want),156.,End,FVector2D(Hit.Heading),IsTram?1:0,IsMetro,
+                             Want.Z,Layer,Hit.Tunnel?1:0,true,49.)||
+            (End.Heading|Hit.Heading)<.87||((End.P-Hit.P)|Hit.Heading)*Sign<Axle*.83)return true;
+        P[K]=End.P;
+    }
+    const auto Axis=(P[1]-P[0]).GetSafeNormal();
+    if((Axis|Hit.Heading)>.92&&FMath::Abs(Axis.Z)<.14)*Direction=Axis;
     return true;
 }
 // A turnback changes the cab in use. The body and the passenger remain in
@@ -53,7 +85,7 @@ void PlatformSide(FVisual& V,const FVector& P,const AActor* Car){
     for(const auto& H:TrackMap->Platforms){
         if(H.Tram!=(V.Mode==TEXT("tram")))continue;
         const auto Row=H.Section(H.Along(P));
-        const auto Track=H.Underground?Row.Center-Row.Out*(H.Width*.5+178.)-FVector::UpVector*H.StepHeight:H.Track;
+        const auto Track=H.Underground?H.RailAt(H.Along(P)):H.Track;
         const auto Delta=P-Track;
         if(FMath::Abs(Delta.Z)>154.||FMath::Abs(Delta|H.Facing)>(H.Underground?185.:H.Half)||FMath::Abs(Delta|Row.Out)>171.)continue;
         const double Score=FMath::Abs(Delta|Row.Out)+.012*FMath::Abs(Delta|H.Facing);

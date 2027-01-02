@@ -49,7 +49,7 @@ auto FindStreetSite=[&](const FRoadFixtureRow& Item,const FVector& Anchor,FVecto
         const auto SideAxis=FVector::CrossProduct(Up,T);
         auto Clear=[&](FVector Q){
             double AsphaltZ=0.,Gap=0.;
-            if(Streets.Pavement.Sample(FVector2D(Q),Small?53.:Entrance?128.:Shelter?107.:42.,AsphaltZ,Gap))return false;
+            if(Streets.Pavement.SampleAt(FVector2D(Q),GroundHeight(C.Mid.X,C.Mid.Y),178.,Small?53.:Entrance?128.:Shelter?107.:42.,AsphaltZ,Gap))return false;
             for(const auto& Used:RoadsideReserved)if(FVector::DistSquared2D(Q,Used)<FMath::Square(HalfL+Used.Z+30.))return false;
             for(int32 I:Nearby){
                 const auto& O=Streets.Sites[I];
@@ -102,7 +102,7 @@ auto FindStreetSite=[&](const FRoadFixtureRow& Item,const FVector& Anchor,FVecto
                 if(FVector::DistSquared2D(Q,Anchor)>FMath::Square(Entrance?1150.:2450.)||!Clear(Q))continue;
                 double Slope=0.;FVector Hit;
                 double WalkZ=0.,DeckZ=0.,DeckGap=0.;
-                if(!Streets.Pavement.Sample(C.Mid,60.,DeckZ,DeckGap))DeckZ=GroundHeight(C.Mid.X,C.Mid.Y);
+                if(!Streets.Pavement.SampleAt(C.Mid,GroundHeight(C.Mid.X,C.Mid.Y),224.,60.,DeckZ,DeckGap))DeckZ=GroundHeight(C.Mid.X,C.Mid.Y);
                 if(CorridorGraph.Driving.Occupied(FVector2D(Q),DeckZ,22.))continue;
                 if(!CorridorGraph.WalkAt(FVector2D(Q),DeckZ,WalkZ))WalkZ=DeckZ;
                 if(!Footing(Q,WalkZ,Item.Grade>0,Hit,Slope)&&(Item.Grade>0||!Ground(Q,Hit,Slope)))continue;

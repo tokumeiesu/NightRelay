@@ -58,7 +58,7 @@ void ANRCharacter::HitFeedback(const FHitResult& Hit,FVector Dir,int32 Kind){
 
 void ANRCharacter::DrawActionFX(float D){
     auto& A=Action;
-    if(A.Cases.IsEmpty()&&A.Marks.IsEmpty()&&A.Sparks.IsEmpty()&&A.Trail.IsEmpty()&&
+    if(A.Cases.IsEmpty()&&A.Loose.IsEmpty()&&A.Marks.IsEmpty()&&A.Sparks.IsEmpty()&&A.Trail.IsEmpty()&&
         !A.Follow.Camera()&&A.Heavy<=0.&&!A.Slash.Active()&&FlashTime<=0.){
         if(ActionFX->IsVisible())ActionFX->SetVisibility(false);
         if(HotFX->IsVisible())HotFX->SetVisibility(false);
@@ -74,6 +74,31 @@ void ANRCharacter::DrawActionFX(float D){
     auto Trace=[&](V From,V To,double Width,Ink C){
         if((To-From).SizeSquared()>.0001)Light.Beam(From,To,Width,Width,C);
     };
+    for(int32 I=A.Loose.Num()-1;I>=0;--I){
+        auto& Clip=A.Loose[I];Clip.Life-=D;
+        if(Clip.Life<=0.||V::DistSquared(Clip.P,Origin)>FMath::Square(4500.)){A.Loose.RemoveAtSwap(I);continue;}
+        const double Radius=Clip.Type==NRAction::Pistol?1.64:2.18;
+        if(Clip.Bounces<3){
+            const auto Prev=Clip.P;
+            Clip.V.Z-=980.*D;Clip.P+=Clip.V*D;
+            Clip.Q=(FRotator(236.*D,122.*D,-414.*D).Quaternion()*Clip.Q).GetNormalized();
+            FHitResult Floor;
+            if(GetWorld()->SweepSingleByChannel(Floor,Prev,Clip.P,FQuat::Identity,ECC_Visibility,
+                FCollisionShape::MakeSphere(float(Radius)),Q)){
+                const auto N=Floor.ImpactNormal.GetSafeNormal();
+                Clip.P=Floor.ImpactPoint+N*(Radius+.07);
+                if(!Clip.Bounces&&!bNPCPreview)ActionAudio(4);
+                Clip.V=Clip.V.MirrorByVector(N)*.33;++Clip.Bounces;
+                if(Clip.V.SizeSquared()<FMath::Square(58.)&&N.Z>.48)Clip.Bounces=3;
+                if(Clip.Bounces>=3&&N.Z<.42)Clip.Bounces=2;
+                if(Clip.Bounces>=3){
+                    const V Axis=V::VectorPlaneProject(Clip.Q.GetAxisZ(),N).GetSafeNormal();
+                    Clip.Q=FRotationMatrix::MakeFromYZ(N,Axis.IsNearlyZero()?V::ForwardVector:Axis).ToQuat();
+                }
+            }
+        }
+        NRWeaponKit::LooseMagazine(Solid,Clip.Type,Clip.P-Origin,Clip.Q);
+    }
     for(int32 I=A.Cases.Num()-1;I>=0;--I){
         auto& Shell=A.Cases[I];Shell.Life-=D;
         if(Shell.Life<=0.){A.Cases.RemoveAtSwap(I);continue;}
@@ -89,9 +114,13 @@ void ANRCharacter::DrawActionFX(float D){
             }
         }
         const auto Pos=Shell.P-Origin,Dir=Shell.R.Vector();
-        Solid.Tube(Pos-Dir*1.8,Pos+Dir*1.8,.51,Brass,7);
-        Solid.Tube(Pos+Dir*1.8,Pos+Dir*1.88,.4,Shade,7);
-        Solid.Tube(Pos-Dir*1.87,Pos-Dir*1.64,.61,Brass,7);
+        const bool Plastic=Shell.Weapon==NRAction::Shotgun;
+        const double H=Plastic?3.27:Shell.Weapon==NRAction::Marksman?2.54:Shell.Weapon==NRAction::Pistol?.98:1.94;
+        const double W=Plastic?.99:Shell.Weapon==NRAction::Marksman?.6:.49;
+        const Ink ShellPaint=Plastic?NRHardware::Paint(Ink(.52f,.042f,.016f)):Brass;
+        Solid.Tube(Pos-Dir*H,Pos+Dir*H,W,ShellPaint,9);
+        Solid.Tube(Pos+Dir*H,Pos+Dir*(H+.045),W*.83,Shade,9);
+        Solid.Tube(Pos-Dir*(H+.09),Pos-Dir*H*(Plastic?.69:.87),W+.06,Brass,9);
     }
     for(int32 I=A.Marks.Num()-1;I>=0;--I){
         const auto& M=A.Marks[I];auto* OwnerPart=M.Parent.Get();
@@ -147,23 +176,24 @@ void ANRCharacter::DrawActionFX(float D){
             }
         }
     }
-    if(A.Heavy>0.){
-        const auto Axis=A.Up,Center=A.Slam-Origin+Axis*2.5;
-        V Right,Forward;Axis.FindBestAxisVectors(Right,Forward);
+    if(A.Heavy>0.&&!A.Wave.Front.IsEmpty()){
+        const auto Center=A.Slam-Origin+A.Up*2.5;
+        using Pulse=NRCombat::FGroundWave;
         for(int32 Band=0;Band<2;++Band){
             const double T=FMath::Clamp((.87-A.Heavy-Band*.112)/.72,0.,1.);
             if(T<=0.||T>=1.)continue;
-            const double Radius=(1.-FMath::Square(1.-T))*(Band?203.:267.);
-            for(int32 J=0;J<52;++J){
-                auto Rim=[&](double U){return Right*FMath::Cos(U)+Forward*FMath::Sin(U);};
-                const V L=Rim(J*PI/26.),R=Rim((J+1.)*PI/26.);
+            const double Radius=Pulse::Radius(.87-A.Heavy,Band);
+            for(int32 J=0;J<Pulse::Sectors;++J){
+                const double Until=FMath::Max(A.Wave.Front[J].End,A.Wave.Front[(J+1)%Pulse::Sectors].End);
+                if(Until<Radius-4.)continue;
+                const V L=Center+A.Wave.Rim(J,Radius),R=Center+A.Wave.Rim(J+1,Radius);
                 const double W=4.+9.*(1.-T);
-                Light.Quad(Center+L*Radius,Center+R*Radius,Center+R*(Radius+W),Center+L*(Radius+W),Colour(Ice,.54*FMath::Square(1.-T)));
-                Trace(Center+L*Radius,Center+R*Radius,1.46,Colour(Band?Gold:White,.89*(1.-T)));
+                Light.Quad(L,R,Center+A.Wave.Rim(J+1,Radius+W),Center+A.Wave.Rim(J,Radius+W),
+                    Colour(Ice,.54*FMath::Square(1.-T)));
+                Trace(L,R,1.46,Colour(Band?Gold:White,.89*(1.-T)));
             }
         }
     }
-
     const auto& Fly=A.Follow;
     if(Fly.Camera()&&!Fly.Fired){
         const V P=NRActionCamera::Projectile(Fly)-Origin,Axis=(Fly.B-Fly.A).GetSafeNormal();

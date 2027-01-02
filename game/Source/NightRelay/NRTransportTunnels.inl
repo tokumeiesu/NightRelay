@@ -64,7 +64,7 @@ static bool FindPortal(const TArray<FSpan>& Arms,const FVector2D& P,const FVecto
 }
 
 template<class FHeight>
-static void RetainEdge(FBatch&,const FVector&,const FVector&,const FVector&,FHeight,const NRDriveSpace::FNetwork&,bool);
+static void RetainEdge(FBatch&,const FVector&,const FVector&,const FVector&,FHeight,bool);
 #include "NRBoreJunctions.inl"
 
 static bool Sections(const NRBore::Path& Path,const FPortal& A,const FPortal& B,TArray<FSection>& Out){
@@ -467,7 +467,7 @@ void ANRGameMode::BuildTransportTunnels(){
             if(Roof){
                 if(!Opening(A,B,Height,Cuts)){Valid=false;break;}
             }else{
-                if(!OpenAir(Batch,A,B,Height,Cuts,Envelope.Excavate[I]!=0,CorridorGraph.Driving)){
+                if(!OpenAir(Batch,A,B,Height,Cuts,Envelope.Excavate[I]!=0)){
                     Valid=false;break;
                 }
             }
@@ -483,6 +483,8 @@ void ANRGameMode::BuildTransportTunnels(){
             UE_LOG(LogTemp,Verbose,TEXT("NightRelay tunnel held for clearance | %.1f m"),Way.length*.01);
             ++Failed;continue;
         }
+        NRPassage::Trim(Batch.Barrier,CorridorGraph.Driving,0,true);
+        NRPassage::Trim(Batch.Trim,CorridorGraph.Driving,0,true);
         auto* Mesh=Batch.Publish(GetWorld(),SurfaceMaterial,true,CityAsphaltMaterial.Get());
         if(!Mesh){++Failed;continue;}
         // Register no terrain cut until the complete colliding road exists.
@@ -529,6 +531,8 @@ void ANRGameMode::BuildTransportTunnels(){
             }
         }
         if(!Bridges.DriveStrips.IsEmpty()){
+            NRPassage::Trim(Bridges.Barrier,CorridorGraph.Driving,0,true);
+            NRPassage::Trim(Bridges.Trim,CorridorGraph.Driving,0,true);
             auto* Connector=Bridges.Publish(GetWorld(),SurfaceMaterial,true,CityAsphaltMaterial.Get());
             if(!Connector){Mesh->GetOwner()->Destroy();++Failed;continue;}
             Connector->ComponentTags.Add(TEXT("NRRoadDeck"));
@@ -576,6 +580,8 @@ void ANRGameMode::BuildTransportTunnels(){
                 if(CorridorGraph.Driving.Occupied(Port.Center+Port.Across*Side,Hub.Floor+222.,60.,426.))Enclosed=false;
         }
         BuildHall(Hub,Hall,Cuts,GroundAtHall,Enclosed,Height,CorridorGraph.Driving);
+        NRPassage::Trim(Hall.Barrier,CorridorGraph.Driving,0,true);
+        NRPassage::Trim(Hall.Trim,CorridorGraph.Driving,0,true);
         auto* Mesh=Hall.Publish(GetWorld(),SurfaceMaterial,true,CityAsphaltMaterial.Get());
         if(!Mesh){++Failed;continue;}
         Mesh->ComponentTags.Add(TEXT("NRRoadDeck"));

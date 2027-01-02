@@ -47,6 +47,8 @@ struct FTrackGrade {
             const double D=(N.P-P).SizeSquared();
             if((N.Layer!=R.Grade||N.Metro!=R.Subway||N.Tunnel!=R.Tunnel)&&
                (!Tip||!N.Tip||D>144.||FMath::Abs(N.Dir|Dir)<.84))return;
+            if(N.Tunnel&&R.Tunnel&&N.Layer!=R.Grade&&N.Layer<0&&R.Grade<0&&
+               (!Tip||!N.Tip||D>9.||FMath::Abs(N.Dir|Dir)<.975))return;
             if(N.Tunnel&&R.Tunnel&&N.Depth>0.&&R.Depth>0.&&FMath::Abs(N.Depth-R.Depth)>390.&&
                FMath::Abs(N.Dir|Dir)<.94)return;
             if(D<Best){Id=K;Best=D;}
@@ -124,6 +126,7 @@ struct FTrackGrade {
                 const bool Seam=A.Seam&&B.Seam;
                 if(Length<2.||Length>(Same?2820.:Seam?1770.:980.))return;
                 if(!Same&&A.Metro!=B.Metro&&Length>55.)return;
+                if(!Same&&A.Tunnel&&B.Tunnel&&A.Layer<0&&B.Layer<0&&A.Layer!=B.Layer)return;
                 const auto In=(Nodes[B.Links[0]].P-B.P).GetSafeNormal();
                 if((Out|In)<.936||(Delta|Out)<Length*.906||(Delta|In)<Length*.906||
                     FMath::Abs(FVector2D::CrossProduct(Delta,Out))>35.+Length*.079)return;
@@ -159,6 +162,7 @@ struct FTrackGrade {
         return Result;
     }
     #include "NRMetroProfile.inl"
+    #include "NRMetroSeparation.inl"
     void Measure(){
         for(auto& N:Nodes){
             if(N.Tunnel&&!N.Surface){
@@ -292,6 +296,7 @@ struct FTrackGrade {
             });
         }
         Profile.Solve();
+        SeparateBores(Profile);
         for(auto& N:Nodes){
             N.Target=N.OnRoad()?N.Paving+1.18:Profile.At(N.Index);
             N.Elevated=!N.OnRoad()&&(!N.Tunnel||N.Surface)&&(N.Elevated||N.Wet||N.Target-N.Ground>166.);

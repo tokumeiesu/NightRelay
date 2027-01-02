@@ -178,3 +178,97 @@ void Refine(FNRMeshData& Mesh,EdgeRule&& Edge,InteriorRule&& Interior,Displace&&
     }
 }
 }
+
+namespace NRContour {
+// Shared spatial index of real polygon boundaries. Do not treat the join
+// between two consecutive scanline strips, or a tile cut, as a bank.
+struct FOutline {
+    struct FEdge {FVector2D A,B;};
+    struct FEvent {int32 U,Delta;};
+    static constexpr int32 N=96,Quant=100000000;
+    TArray<FEdge> Edges;
+    TMap<int32,TArray<int32>> Index;
+    TMap<int32,TArray<FEvent>> Rows;
+    double Length=0.;
+    static int32 Cell(double A){return FMath::Clamp(FMath::FloorToInt(A*N),0,N-1);}
+    static int32 Knot(double A){return FMath::RoundToInt(A*Quant);}
+    void Segment(FVector2D A,FVector2D B){
+        if(A.Equals(B,1.e-9))return;
+        if((Knot(A.X)==0&&Knot(B.X)==0)||(Knot(A.X)==Quant&&Knot(B.X)==Quant)||
+           (Knot(A.Y)==0&&Knot(B.Y)==0)||(Knot(A.Y)==Quant&&Knot(B.Y)==Quant))return;
+        const int32 K=Edges.Add(FEdge{A,B});
+        Length+=FVector2D::Distance(A,B);
+        if(A.Y>B.Y)Swap(A,B);
+        const FVector2D V=B-A;
+        for(int32 J=Cell(A.Y);J<=Cell(B.Y);++J){
+            const double T0=V.Y>1.e-12?FMath::Clamp((double(J)/N-A.Y)/V.Y,0.,1.):0.;
+            const double T1=V.Y>1.e-12?FMath::Clamp((double(J+1)/N-A.Y)/V.Y,0.,1.):1.;
+            const double X0=A.X+T0*V.X,X1=A.X+T1*V.X;
+            for(int32 I=Cell(FMath::Min(X0,X1));I<=Cell(FMath::Max(X0,X1));++I)Index.FindOrAdd(J*N+I).Add(K);
+        }
+    }
+    void Add(const NRRiver::Section& S){
+        Segment({S.l0,S.y0},{S.l1,S.y1});Segment({S.r0,S.y0},{S.r1,S.y1});
+        auto End=[&](double Y,double L,double R,int32 D){
+            const int32 K=Knot(Y);if(K<=0||K>=Quant||Knot(R)<=Knot(L))return;
+            auto& Row=Rows.FindOrAdd(K);Row.Add({Knot(L),D});Row.Add({Knot(R),-D});
+        };
+        End(S.y0,S.l0,S.r0,1);End(S.y1,S.l1,S.r1,-1);
+    }
+    void Seal(){
+        for(auto& Pair:Rows){
+            auto& Events=Pair.Value;
+            Events.Sort([](const FEvent& A,const FEvent& B){return A.U<B.U;});
+            const double Y=double(Pair.Key)/Quant;
+            int32 Balance=0,Prev=0;
+            for(const auto& E:Events){
+                if(Balance&&E.U>Prev)Segment({double(Prev)/Quant,Y},{double(E.U)/Quant,Y});
+                Prev=E.U;Balance+=E.Delta;
+            }
+        }
+        Rows.Reset();
+    }
+    double Distance(FVector2D P,double Radius)const{
+        double Sq=Radius*Radius;
+        const int32 L=Cell(P.X-Radius),R=Cell(P.X+Radius);
+        for(int32 J=Cell(P.Y-Radius);J<=Cell(P.Y+Radius);++J){
+            for(int32 I=L;I<=R;++I)if(const auto* IDs=Index.Find(J*N+I)){
+                for(int32 K:*IDs){
+                    const auto& E=Edges[K];
+                    const auto D=E.B-E.A;
+                    const double T=FMath::Clamp(FVector2D::DotProduct(P-E.A,D)/FMath::Max(1.e-18,D.SizeSquared()),0.,1.);
+                    Sq=FMath::Min(Sq,FVector2D::DistSquared(P,E.A+T*D));
+                }
+            }
+        }
+        return FMath::Sqrt(Sq);
+    }
+    template<class Classifier,class Height>
+    void Shape(FNRMeshData& Mesh,double Span,bool Near,Classifier&& Inside,Height&& Z)const{
+        const double Interior=1./(Near?192.:96.);
+        const double Detail=FMath::Clamp(Length*Span/36500.,Near?49.:112.,Near?190.:340.)/Span;
+        auto Edge=[&](FVector2D A,FVector2D B){
+            const auto Mid=(A+B)*.5;
+            const double Size=FVector2D::Distance(A,B);
+            const bool Border=(A.X==B.X&&(A.X==0.||A.X==1.))||(A.Y==B.Y&&(A.Y==0.||A.Y==1.));
+            if(Border){
+                // Adjacent regions can have different LOD and edge length.
+                // Keep a common sample spacing where a channel meets a seam.
+                if(Size<.00042)return false;
+                return Inside(A)||Inside(B)||Inside(Mid)||Distance(Mid,Size*.61)<Size*.60;
+            }
+            if(Size<=Detail)return false;
+            if(Size>Interior&&Inside(Mid))return true;
+            const double Radius=Size*.61+FMath::Min(170./Span,Detail*1.8);
+            return Distance(Mid,Radius)<Radius*.99999;
+        };
+        auto Enclosed=[&](FVector2D A,FVector2D B,FVector2D C){
+            const auto Center=(A+B+C)/3.;
+            const double Size=FMath::Max3(FVector2D::Distance(A,Center),FVector2D::Distance(B,Center),FVector2D::Distance(C,Center));
+            if(Size<Detail)return false;
+            return Inside(Center)!=Inside(A)&&Inside(A)==Inside(B)&&Inside(A)==Inside(C);
+        };
+        NRContour::Refine(Mesh,Edge,Enclosed,Z);
+    }
+};
+}

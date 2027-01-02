@@ -67,7 +67,9 @@ struct FWall{
         Count=Slots;
     }
 };
+#include "NRFacadeClaims.inl"
 struct FRegistry{
+    FReservations Reservations;
     TMap<TWeakObjectPtr<UProceduralMeshComponent>,FWall> Walls;
     using FWeak=TWeakObjectPtr<UProceduralMeshComponent>;
     TMap<FWeak,TArray<FWeak>> Mirrors;
@@ -84,6 +86,7 @@ struct FRegistry{
     }
     void AddGroup(UProceduralMeshComponent* Mesh,const TArray<TPair<AActor*,FBay>>& Parts){
         if(!Mesh||Parts.IsEmpty())return;
+        for(const auto& Part:Parts)Reservations.Claim(Part.Key,Part.Value);
         auto Apply=[&](UProceduralMeshComponent* Target){
             auto& Row=Walls.FindOrAdd(Target);
             for(auto It=Row.Bays.CreateIterator();It;++It)if(!It.Key().IsValid())It.RemoveCurrent();
@@ -95,12 +98,14 @@ struct FRegistry{
     }
     void Add(UProceduralMeshComponent* Mesh,AActor* Tenant,const FBay& Bay){
         if(!Mesh||!Tenant)return;
+        Reservations.Claim(Tenant,Bay);
         auto& Row=Walls.FindOrAdd(Mesh);Row.Bays.Add(Tenant,Bay);Row.Install(Mesh,true);
         if(auto* Parts=Mirrors.Find(Mesh))for(const auto& Tile:*Parts)if(auto* Part=Tile.Get()){
             auto& Replica=Walls.FindOrAdd(Part);Replica.Bays.Add(Tenant,Bay);Replica.Install(Part,true);
         }
     }
     void Refresh(bool All=false){
+        Reservations.Refresh(All);
         for(auto It=Mirrors.CreateIterator();It;++It){
             It.Value().RemoveAll([](const auto& Part){return !Part.IsValid();});
             if(All||!It.Key().IsValid()||It.Value().IsEmpty())It.RemoveCurrent();

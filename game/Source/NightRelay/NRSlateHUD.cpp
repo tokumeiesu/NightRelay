@@ -104,6 +104,22 @@ struct FFontBank {
                 Font->FallbackTypeface.Typeface.AppendFont(
                     TEXT("FallbackCJK"), CJK, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
             }
+            // Assign Hangul by range. Japanese UI fonts often have CJK
+            // ideographs but no syllables for Korean station and shop names.
+            const auto AddScript = [&](const FString& Face, std::initializer_list<FIntPoint> Ranges) {
+                if (!IFileManager::Get().FileExists(*Face)) return;
+                auto& Sub = Font->SubTypefaces.AddDefaulted_GetRef();
+                Sub.Typeface.AppendFont(Name, Face, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+                for (const auto& Range : Ranges) Sub.CharacterRanges.Add(FInt32Range(Range.X, Range.Y+1));
+            };
+            const bool Heavy = Name == FName(TEXT("NRBold"));
+            const auto Hangul = WinFonts / TEXT("malgun.ttf");
+            const auto HeavyHangul = WinFonts / TEXT("malgunbd.ttf");
+            AddScript(Heavy && IFileManager::Get().FileExists(*HeavyHangul) ? HeavyHangul : Hangul,
+                      {{0x1100,0x11ff},{0x3130,0x318f},{0xa960,0xa97f},{0xac00,0xd7ff},{0xffa0,0xffdc}});
+            AddScript(WinFonts / (Heavy ? TEXT("tahomabd.ttf") : TEXT("tahoma.ttf")),
+                      {{0x0590,0x06ff},{0x0750,0x077f},{0x0e00,0x0e7f},{0xfb50,0xfdff},{0xfe70,0xfefc}});
+            AddScript(WinFonts / (Heavy ? TEXT("NirmalaB.ttf") : TEXT("Nirmala.ttf")),{{0x0900,0x0dff}});
             return Font;
         };
 

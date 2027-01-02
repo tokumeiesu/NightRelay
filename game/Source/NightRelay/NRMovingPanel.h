@@ -16,7 +16,7 @@ namespace NRPanel {
 // animation. A matching skin with a moving panel is shown only at rest.
 struct FVehicleOverlay {
     TWeakObjectPtr<USkeletalMeshComponent> Body;
-    TWeakObjectPtr<USceneComponent> Skin,Leaf;
+    TWeakObjectPtr<USceneComponent> Skin,Leaf,Grip;
     TArray<TWeakObjectPtr<UBoxComponent>> Guards;
     FVector Outside=FVector::ZeroVector,Hinge=FVector::ZeroVector,Chair=FVector::ZeroVector;
     double GroundZ=0.,Span=0.,Stroke=0.;

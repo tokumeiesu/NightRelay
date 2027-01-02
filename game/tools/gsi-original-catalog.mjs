@@ -1,5 +1,6 @@
 // Documented official GSI photo-centre point tiles (not metres or camera poses).
 // This inventory must not register photos, synthesize angles, or supply depth.
+import {isJapanPhoto} from './jp-photo-region.mjs';
 import {readFile,mkdir,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {atomic,sha} from './import-map.mjs';
@@ -60,7 +61,7 @@ async function readTile(dir,t,fetcher,offline){
 export async function gsiOriginalCatalogue(dir,p,{fetcher=globalThis.fetch,offline=process.env.NIGHTRELAY_OFFLINE==='1'}={}){
  if(p?.z!==17||![p.x,p.y].every(v=>Number.isInteger(v)&&v>=0&&v<131072))return null;
  const at=tileCenter(p);
- if(at.lat<24||at.lat>46||at.lon<123||at.lon>146)return null;
+ if(!isJapanPhoto(at.lat,at.lon))return null;
  const x=p.x>>3,y=p.y>>3,dx=(p.x&7)<4?-1:1,dy=(p.y&7)<4?-1:1;
  const results=await Promise.all([[x,y],[x+dx,y],[x,y+dy],[x+dx,y+dy]].map(([x,y])=>readTile(dir,{z:14,x,y},fetcher,offline)));
  const unique=new Map();

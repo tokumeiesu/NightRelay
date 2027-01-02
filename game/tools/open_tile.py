@@ -478,7 +478,7 @@ class Tile:
             self.feature(geom,{k:clean(v,160) for k,v in p.items() if len(k)<=60 and not k.startswith(('source','fixme','note','description','contact','addr'))},uid)
         if p.get('building') or role=='buildings':
             for i,poly in enumerate(parts(geom,'Polygon')):
-                self.building(poly,f'{uid}-{i}',p,p.get('height') or p.get('hauteur') or p.get('height_roof') or p.get('measuredheight'),self.detail or 1.)
+                self.building(poly,f'{uid}-{i}',p,p.get('height') or p.get('hauteur') or p.get('height_roof') or p.get('measuredheight'),self.detail if self.source in ('plateau','paris-bati','ca-vancouver') else self.detail or 1.)
         elif p.get('highway') or p.get('railway') or role in ('roads','rail','bridges','tunnels'):
             if role=='rail':p.setdefault('railway','rail')
             if role=='bridges':p['bridge']='yes'

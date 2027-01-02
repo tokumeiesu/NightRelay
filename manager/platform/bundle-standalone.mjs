@@ -34,6 +34,7 @@ export function planStandaloneBundle(root, versionDir) {
   const toolsSrc = path.join(versionDir, 'game', 'tools');
   const nodeSrc = path.join(root, 'SDK', 'node');
   const livingSrc = path.join(root, 'Data', 'World', 'living-479');
+  const storiesSrc = path.join(versionDir, 'game', 'Stories');
   const openLibsSrc = path.join(root, 'SDK', 'OpenEarth479', 'python');
 
   const hasShippingBin = fs.existsSync(path.join(runtimeDir, 'NightRelay', 'Binaries', 'Win64', 'NightRelay-Win64-Shipping.exe'));
@@ -50,6 +51,7 @@ export function planStandaloneBundle(root, versionDir) {
     skipDir: (_rel, name) => name === 'node_modules',
   }).filter(f => /(?:^|\/)(?:node\.exe|LICENSE)$/i.test(f.rel));
   const livingFiles = walkFiles(livingSrc);
+  const storyFiles = walkFiles(storiesSrc);
   const openLibsFiles = walkFiles(openLibsSrc, {
     skipDir: (_rel, name) => name === '__pycache__',
     skipFile: (_rel, name) => /\.py[co]$/i.test(name),
@@ -73,6 +75,7 @@ export function planStandaloneBundle(root, versionDir) {
     noNoncommercialFetcher: !toolFiles.some(f => /(?:^|\/)nc-fetch\.py$/i.test(f.rel)),
     noSecretsJson: !toolFiles.some(f => /secret|credential|\.pem$|\.key$/i.test(f.rel)),
     hasLivingAssets: livingFiles.length > 0,
+    hasDefaultStory: storyFiles.some(f => /(?:^|\/)story\.json$/i.test(f.rel)),
   };
   return {
     layout: {
@@ -80,6 +83,7 @@ export function planStandaloneBundle(root, versionDir) {
       tools: {files: toolFiles.length, bytes: sum(toolFiles)},
       node: {files: nodeFiles.length, bytes: sum(nodeFiles)},
       living479: {files: livingFiles.length, bytes: sum(livingFiles)},
+      stories: {files: storyFiles.length, bytes: sum(storyFiles)},
       pythonLibs: {files: openLibsFiles.length, bytes: sum(openLibsFiles)},
       pythonNote: 'Embeddable Python 3.12 runtime should be placed in <bundle>/python/ (no dev venv .exe shims).',
       cachePolicy: {location: '%LOCALAPPDATA%\\NightRelay\\World\\open-earth-v1\\downloads', defaultCapGiB: 16},
@@ -87,7 +91,7 @@ export function planStandaloneBundle(root, versionDir) {
     },
     checks,
     ready: Object.values(checks).every(Boolean),
-    groups: {runtimeFiles, toolFiles, nodeFiles, livingFiles, openLibsFiles},
+    groups: {runtimeFiles, toolFiles, nodeFiles, livingFiles, storyFiles, openLibsFiles},
   };
 }
 
@@ -115,6 +119,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     copyGroup(plan.groups.toolFiles, path.join(out, 'tools'));
     copyGroup(plan.groups.nodeFiles, path.join(out, 'node'));
     copyGroup(plan.groups.livingFiles, path.join(out, 'Data', 'World', 'living-479'));
+    copyGroup(plan.groups.storyFiles, path.join(out, 'Data', 'Stories'));
     copyGroup(plan.groups.openLibsFiles, path.join(out, 'python-libs'));
     fs.writeFileSync(path.join(out, 'standalone-manifest.json'), JSON.stringify({
       version: JSON.parse(fs.readFileSync(path.join(versionDir, 'package.json'), 'utf8')).version,

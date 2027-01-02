@@ -377,7 +377,9 @@ def tileset(tile,url,fetch,role,lod,limit=12,opts=None):
     seen=set();jobs=[];manifests=0;nodes=0
     def doc(path,m,level=0,rank=0):
         nonlocal manifests
-        if level>9 or manifests>=18 or tile.expired() or path in seen:return
+        if path in seen or level>9:return
+        if tile.expired():tile.incomplete=True;return
+        if manifests>=18:return
         seen.add(path);manifests+=1
         blob=fetch(path,16777216,True)
         if blob[:2]==b'\x1f\x8b':
@@ -388,7 +390,8 @@ def tileset(tile,url,fetch,role,lod,limit=12,opts=None):
             refine=str(row.get('refine',inherited)).upper()
             nonlocal nodes
             nodes+=1
-            if nodes>70000 or depth>40 or tile.expired():return
+            if tile.expired():tile.incomplete=True;return
+            if nodes>70000 or depth>40:return
             mat=parent@matrix(row.get('transform'))
             if not np.isfinite(mat).all():return
             d=distance(tile,row.get('boundingVolume'),mat)

@@ -1,5 +1,6 @@
 // Only downloadable original exposures from the GSI survey may pass here.
 // Catalogue centres and orthorectified reference tiles never supply stereo.
+import {isJapanPhoto} from './jp-photo-region.mjs';
 import {lstat,readFile,mkdir,mkdtemp,rename,rm} from 'node:fs/promises';
 import {resolve,isAbsolute} from 'node:path';
 import {execFile} from 'node:child_process';
@@ -14,7 +15,7 @@ const prep=fileURLToPath(new URL('./gsi-ground-calibrate.py',import.meta.url));
 const api='service.gsi.go.jp',tiles='cyberjapandata.gsi.go.jp', png=Buffer.from([137,80,78,71,13,10,26,10]);
 const pathBase='https://'+api+'/map-photos/';
 const valid=p=>p?.z===17&&[p.x,p.y].every(x=>Number.isInteger(x)&&x>=2&&x<131070);
-const tier=(p)=>{const c=tileCenter(p);return c.lat>=24&&c.lat<=46&&c.lon>=123&&c.lon<=146;};
+const tier=(p)=>{const c=tileCenter(p);return isJapanPhoto(c.lat,c.lon);};
 const maxOriginal=30, maxDownloadBytes=112*1024*1024;
 const pending={pending:true,status:'GSI original photographs pending'};
 const size=(v,l,h)=>Number.isFinite(v)&&l<=v&&v<=h;
